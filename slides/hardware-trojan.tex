@@ -141,10 +141,10 @@
   \centering
   \begin{tikzpicture}[>=Stealth,node distance=1.0cm]
     \node[draw=acid,fill=rootPanel,minimum width=2.1cm,minimum height=.75cm] (g1) {Gate \texttt{LUT6}};
-    \node[draw=signal,fill=rootPanel,minimum width=2.1cm,minimum height=.75cm,right=2.3cm of g1] (g2) {Gate \texttt{FDRE}};
-    \node[draw=rootLine,fill=rootPanelTwo,minimum width=2cm,minimum height=.58cm] (n) at ($(g1)!0.5!(g2)$) {Net};
-    \draw[->,rootMuted,thick] (g1)--node[above,font=\scriptsize]{Endpoint source}(n);
-    \draw[->,rootMuted,thick] (n)--node[above,font=\scriptsize]{Endpoint destination}(g2);
+    \node[draw=signal,fill=rootPanel,minimum width=2.1cm,minimum height=.75cm,right=5.4cm of g1] (g2) {Gate \texttt{FDRE}};
+    \node[draw=rootLine,fill=rootPanelTwo,minimum width=1.5cm,minimum height=.58cm] (n) at ($(g1)!0.5!(g2)$) {Net};
+    \draw[->,rootMuted,thick] (g1)--node[midway,above=3pt,align=center,font=\scriptsize]{source\\endpoint}(n);
+    \draw[->,rootMuted,thick] (n)--node[midway,above=3pt,align=center,font=\scriptsize]{destination\\endpoint}(g2);
     \uncover<2->{\draw[acid,very thick] (g1) circle [x radius=1.35cm,y radius=.7cm];\node[text=acid,font=\scriptsize,below=.3cm of g1]{tipo + pinos + INIT};}
     \uncover<3->{\draw[signal,very thick] (g2) circle [x radius=1.35cm,y radius=.7cm];\node[text=signal,font=\scriptsize,below=.3cm of g2]{D, Q, C, CE, R};}
   \end{tikzpicture}
