@@ -75,24 +75,29 @@
   \source{Pwn2Win CTF 2020 — Hardware Trojan, enunciado e artefatos}{https://github.com/pwn2winctf/challenges-2020/tree/master/rev-pwn-hw-Hardware-Trojan}
 \end{frame}
 
-\begin{frame}{Um processador oferece muitos pontos de implantação}
+\begin{frame}{Do tipo de Trojan aos componentes que precisamos recuperar}
   \small
   \begin{columns}[T,onlytextwidth]
-    \column{.43\linewidth}
-      \centering\includegraphics[width=.82\linewidth]{assets/jin-iccd12-fig1.png}
-    \column{.53\linewidth}
-      \eyebrow{dez Trojans, cinco categorias}
-      \begin{tightitemize}
-        \item memória de instruções: inserir ou substituir opcodes;
-        \item canal de comunicação: exfiltrar por UART/áudio;
-        \item entrada do usuário: capturar informação antes da proteção;
-        \item controle: desviar interrupções ou chamadas;
-        \item datapath: reconhecer e alterar uma computação criptográfica.
-      \end{tightitemize}
+    \column{.49\linewidth}
+      \centering
+      \includegraphics[width=\linewidth]{assets/alkabani-koushanfar-hth-components.png}
       \vspace{.2cm}
-      \threatbox{Nosso caso cruza três pontos: observa escrita no DCache, mantém estado e modifica um branch no core.}
+      \muted{\scriptsize O modelo separa a condição de ativação, a memória do progresso e a ação maliciosa.}
+    \column{.47\linewidth}
+      \eyebrow{classificação deste caso}
+      \begin{tightitemize}
+        \item \signaltext{survey:} funcional, ativação interna condicional, ação modifica função;
+        \item \signaltext{modelo operacional:} trigger, storage e driver.
+      \end{tightitemize}
+      \vspace{.18cm}
+      \eyebrow{o que procuraremos na netlist}
+      \begin{tightitemize}
+        \item \accent{trigger:} comparações sobre dados e PC;
+        \item \accent{storage:} bancos que guardam estado, PC e contador;
+        \item \accent{driver:} lógica que inverte o branch de autenticação.
+      \end{tightitemize}
   \end{columns}
-  \source{Jin, Maniatakos e Makris, “Exposing Vulnerabilities of Untrusted Computing Platforms”, ICCD 2012, Fig. 1}{https://www.jinyier.me/papers/ICCD12.pdf}
+  \sources{\href{https://doi.org/10.1109/HST.2008.4559059}{Alkabani e Koushanfar, HOST 2008, Fig. 2}; \href{https://doi.org/10.1109/MDT.2010.7}{Tehranipoor e Koushanfar, IEEE D\&T 2010}}
 \end{frame}
 
 \section{Mapa da aula}
@@ -1513,14 +1518,36 @@ $ ./run.sh scripts/05_payload.py
 
 \begin{frame}{Referências para continuar}
   \scriptsize
-  \begin{thebibliography}{9}
-    \bibitem{jin} Y. Jin, M. Maniatakos e Y. Makris. \newblock \paper{Exposing Vulnerabilities of Untrusted Computing Platforms}. \newblock ICCD, 2012. \href{https://www.jinyier.me/papers/ICCD12.pdf}{paper}.
-    \bibitem{veritrust} J. Zhang et al. \newblock \paper{VeriTrust: Verification for Hardware Trust}. \newblock DAC, 2013. \href{https://doi.org/10.1145/2463209.2488808}{doi:10.1145/2463209.2488808}.
-    \bibitem{hal} M. Fyrbiak et al. \newblock \paper{HAL — The Missing Piece of the Puzzle for Hardware Reverse Engineering, Trojan Detection and Insertion}. \newblock \href{https://eprint.iacr.org/2017/783}{IACR ePrint 2017/783}.
-    \bibitem{fsm} M. Fyrbiak et al. \newblock \paper{On the Difficulty of FSM-based Hardware Obfuscation}. \newblock \href{https://doi.org/10.13154/tches.v2018.i3.293-330}{TCHES 2018(3), 293--330}.
-    \bibitem{dana} N. Albartus et al. \newblock \paper{DANA — Universal Dataflow Analysis for Gate-Level Netlist Reverse Engineering}. \newblock \href{https://doi.org/10.13154/tches.v2020.i4.309-336}{TCHES 2020(4), 309--336}.
-    \bibitem{xilinx} AMD/Xilinx. \newblock \paper{7 Series FPGAs Configurable Logic Block User Guide}. \newblock \href{https://docs.amd.com/v/u/en-US/ug474_7Series_CLB}{UG474: carry logic and LUT architecture}.
-  \end{thebibliography}
+  \begin{columns}[T,onlytextwidth]
+    \column{.49\linewidth}
+      \textcolor{acid}{Y. Alkabani e F. Koushanfar}\par
+      \paper{Extended Abstract: Designer's Hardware Trojan Horse}.\par
+      \href{https://doi.org/10.1109/HST.2008.4559059}{HOST 2008}.\vspace{.35cm}
+
+      \textcolor{acid}{M. Tehranipoor e F. Koushanfar}\par
+      \paper{A Survey of Hardware Trojan Taxonomy and Detection}.\par
+      \href{https://doi.org/10.1109/MDT.2010.7}{IEEE Design \& Test 27(1), 2010}.\vspace{.35cm}
+
+      \textcolor{acid}{J. Zhang et al.}\par
+      \paper{VeriTrust: Verification for Hardware Trust}.\par
+      \href{https://doi.org/10.1145/2463209.2488808}{DAC 2013}.\vspace{.35cm}
+
+      \textcolor{acid}{M. Fyrbiak et al.}\par
+      \paper{HAL — The Missing Piece of the Puzzle for Hardware Reverse Engineering, Trojan Detection and Insertion}.\par
+      \href{https://eprint.iacr.org/2017/783}{IACR ePrint 2017/783}.
+    \column{.49\linewidth}
+      \textcolor{acid}{M. Fyrbiak et al.}\par
+      \paper{On the Difficulty of FSM-based Hardware Obfuscation}.\par
+      \href{https://doi.org/10.13154/tches.v2018.i3.293-330}{TCHES 2018(3), 293--330}.\vspace{.35cm}
+
+      \textcolor{acid}{N. Albartus et al.}\par
+      \paper{DANA — Universal Dataflow Analysis for Gate-Level Netlist Reverse Engineering}.\par
+      \href{https://doi.org/10.13154/tches.v2020.i4.309-336}{TCHES 2020(4), 309--336}.\vspace{.35cm}
+
+      \textcolor{acid}{AMD/Xilinx}\par
+      \paper{7 Series FPGAs Configurable Logic Block User Guide}.\par
+      \href{https://docs.amd.com/v/u/en-US/ug474_7Series_CLB}{UG474: carry logic and LUT architecture}.
+  \end{columns}
 \end{frame}
 
 \begin{frame}[plain]
