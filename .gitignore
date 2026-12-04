@@ -1,0 +1,5 @@
+/abc.history
+/build/
+/results/
+__pycache__/
+*.pyc
