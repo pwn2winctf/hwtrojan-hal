@@ -81,6 +81,14 @@ Pipeline completo:
 $ ./run.sh
 ```
 
+Para abrir a GUI do HAL:
+
+```console
+$ LD_LIBRARY_PATH="$PWD/build/abc:/usr/lib/hal_plugins" \
+    hal --gui --import-netlist build/netlists/with_trojan_hal.v \
+    --gate-library /usr/share/hal/gate_libraries/XILINX_UNISIM.hgl
+```
+
 Etapas isoladas, como aparecem nos slides de demonstração:
 
 ```console
