@@ -387,7 +387,7 @@ $ ./run.sh scripts/01_inventory.py
       \node[anchor=east,text=rootMuted] at (2.2,{1.25-.5*\i}) {$I_\i$};
     }
     \draw[->,rootMuted] (lut.east)--(9.5,0) node[right]{$O$};
-    \uncover<2->{\node[draw=acid,fill=rootPanelTwo,text width=4.2cm,align=center] at (12,0){índice $= I_5\ldots I_0$\\$O=\texttt{INIT}[\text{índice}]$};}
+    \uncover<2->{\node[draw=acid,fill=rootPanelTwo,text width=4.2cm,align=center] at (12.8,0){índice $= I_5\ldots I_0$\\$O=\texttt{INIT}[\text{índice}]$};}
     \uncover<3->{\node[text=signal,font=\small] at (6,-2){$2^6=64$ resultados armazenados};}
   \end{tikzpicture}
   \vspace{.25cm}
@@ -424,7 +424,7 @@ $ ./run.sh scripts/01_inventory.py
     \foreach \x in {c0,c1,c2,c3}{\draw[->,rootMuted] ($ (\x.south)+(0,-.65) $)--(\x.south) node[midway,right,font=\tiny]{$S[3:0]$};}
     \uncover<2->{\node[text=acid,font=\scriptsize,above=.2cm of c0]{CYINIT=1};\draw[->,acid,very thick] (c0)--(c1);}
     \uncover<3->{\draw[->,signal,very thick] (c1)--(c2);\draw[->,signal,very thick] (c2)--(c3);}
-    \uncover<4->{\node[draw=threat,fill=rootPanel,right=.55cm of c3]{todos os $S=1$};\draw[->,threat,very thick](c3)--+(1.8,0);}
+    \uncover<4->{\node[draw=threat,fill=rootPanel,right=.55cm of c3] (all) {todos os $S=1$};\draw[->,threat,very thick](c3)--(all);}
   \end{tikzpicture}
   \vspace{.65cm}
   \callout{Com \texttt{DI=0}, o carry só atravessa toda a cadeia se todas as comparações locais forem verdadeiras.}
