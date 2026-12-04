@@ -418,6 +418,29 @@ $ ./prepare.sh
   \vspace{.65cm}
   \callout{Resultado: bancos novos de 128, 64, 5 e 3 bits antes de interpretar qualquer identificador.}
 \end{frame}
+\begin{frame}{DANA e nossa heurística: mesma direção, escopos diferentes}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \eyebrow{DANA — Albartus et al.}
+      \begin{tightitemize}
+        \item análise universal de dataflow;
+        \item agrupa FFs e identifica unidades funcionais;
+        \item independe de nomes e bibliotecas específicas;
+        \item busca modelos de alto nível em netlists grandes.
+      \end{tightitemize}
+    \column{.48\linewidth}
+      \eyebrow{nosso algoritmo}
+      \begin{tightitemize}
+        \item parte do delta golden já reduzido;
+        \item usa famílias indexadas preservadas pela síntese;
+        \item mede suporte nos cones D;
+        \item resolve somente PC/contador deste artefato.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.35cm}
+  \threatbox{Não implementamos DANA: trocamos generalidade por um algoritmo curto e explicável, suficiente porque já temos golden e índices de barramento.}
+  \source{Albartus et al., “DANA — Universal Dataflow Analysis…”, TCHES 2020(4)}{https://doi.org/10.13154/tches.v2020.i4.309-336}
+\end{frame}
 
 \begin{frame}[fragile]{Uma fachada fina torna a API do HAL pythonica}
   \begin{columns}[T,onlytextwidth]
@@ -1129,29 +1152,6 @@ $ ./run.sh scripts/03_fsm.py
   \callout{O mesmo barramento indexado alimenta dois bancos: o suporte maior identifica PC; o menor, contador.}
 \end{frame}
 
-\begin{frame}{DANA e nossa heurística: mesma direção, escopos diferentes}
-  \begin{columns}[T,onlytextwidth]
-    \column{.48\linewidth}
-      \eyebrow{DANA — Albartus et al.}
-      \begin{tightitemize}
-        \item análise universal de dataflow;
-        \item agrupa FFs e identifica unidades funcionais;
-        \item independe de nomes e bibliotecas específicas;
-        \item busca modelos de alto nível em netlists grandes.
-      \end{tightitemize}
-    \column{.48\linewidth}
-      \eyebrow{nosso algoritmo}
-      \begin{tightitemize}
-        \item parte do delta golden já reduzido;
-        \item usa famílias indexadas preservadas pela síntese;
-        \item mede suporte nos cones D;
-        \item resolve somente PC/contador deste artefato.
-      \end{tightitemize}
-  \end{columns}
-  \vspace{.35cm}
-  \threatbox{Não implementamos DANA: trocamos generalidade por um algoritmo curto e explicável, suficiente porque já temos golden e índices de barramento.}
-  \source{Albartus et al., “DANA — Universal Dataflow Analysis…”, TCHES 2020(4)}{https://doi.org/10.13154/tches.v2020.i4.309-336}
-\end{frame}
 
 \begin{frame}{Como o write-up original recuperava \texttt{trig\_pc}}
   \oldtag
