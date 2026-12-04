@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "$0")" && pwd)
 cd "$ROOT"
 
-CHALLENGE_DIR=${CHALLENGE_DIR:-$HOME/git/challenges-2020/rev-pwn-hw-Hardware-Trojan}
+CHALLENGE_DIR=${CHALLENGE_DIR:-$ROOT/challenge}
 HAL_SRC=${HAL_SRC:-$HOME/git/emsec-hal}
 GATE_LIBRARY=${GATE_LIBRARY:-/usr/share/hal/gate_libraries/XILINX_UNISIM.hgl}
 ABC_BUILD="$ROOT/build/abc"

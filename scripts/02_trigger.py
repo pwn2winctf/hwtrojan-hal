@@ -93,6 +93,16 @@ def pairings(items):
         for rest in pairings(items[1:index] + items[index + 1 :]):
             yield [(first, second), *rest]
 
+def truth_table_matches_equalities(init_value, table_width, pairs):
+    return all(
+        bool((init_value >> row) & 1)
+        == all(
+            ((row >> left) & 1) == ((row >> right) & 1)
+            for left, right in pairs
+        )
+        for row in range(table_width)
+    )
+
 
 def supporting_bank(design, banks, output):
     logic = combinational_cone(design, [output])
@@ -131,18 +141,17 @@ fsm_logic = combinational_cone(
 )
 chains = carry_chains(set(fsm_logic))
 
-# Infer the comparator truth table as the INIT shared by every carry chain.
-init_counts = [
-    Counter(init_literal(gate)[0] for gate in lut_sources)
+# First intersect the INIT values present in every chain. If more than one
+# survives, prefer the value used by the most LUTs across all chains.
+chain_inits = [
+    [init_literal(gate)[0] for gate in lut_sources]
     for _, lut_sources, _ in chains
 ]
-common_inits = set(init_counts[0]).intersection(*map(set, init_counts[1:]))
+common_inits = set(chain_inits[0]).intersection(*map(set, chain_inits[1:]))
 if not common_inits:
     raise RuntimeError("cadeias CARRY4 não compartilham uma LUT comparadora")
-comparator_init = max(
-    common_inits,
-    key=lambda value: sum(counts[value] for counts in init_counts),
-)
+init_frequency = Counter(value for values in chain_inits for value in values)
+comparator_init = max(common_inits, key=init_frequency.__getitem__)
 comparator_luts = [
     gate
     for _, lut_sources, _ in chains
@@ -158,13 +167,8 @@ equal_pairs = next(
     (
         pairs
         for pairs in pairings(list(range(input_count)))
-        if all(
-            bool((comparator_init >> row) & 1)
-            == all(
-                ((row >> left) & 1) == ((row >> right) & 1)
-                for left, right in pairs
-            )
-            for row in range(table_width)
+        if truth_table_matches_equalities(
+            comparator_init, table_width, pairs
         )
     ),
     None,

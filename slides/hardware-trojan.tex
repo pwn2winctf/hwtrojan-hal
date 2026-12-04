@@ -44,7 +44,9 @@
 
 \begin{frame}[plain]
   \begin{tikzpicture}[remember picture,overlay]
-    \fill[rootBlack] (current page.south west) rectangle (current page.north east);
+    \node[inner sep=0] at (current page.center)
+      {\includegraphics[width=\paperwidth,trim=0 70 0 174,clip]{../challenge/photo.jpg}};
+    \fill[rootBlack,opacity=.62] (current page.south west) rectangle (current page.north east);
     \draw[threat,line width=1.2pt] ([xshift=.7cm,yshift=-.7cm]current page.north west)
       -- ([xshift=-.7cm,yshift=-.7cm]current page.north east);
     \node[anchor=north west,text=acid,font=\bfseries\small]
@@ -55,12 +57,42 @@
     \node[anchor=west,text=signal,font=\fontsize{15}{18}\selectfont]
       at ([xshift=.78cm,yshift=-1.15cm]current page.west)
       {Da netlist ao payload, inteiramente com HAL};
-    \node[anchor=south west,text=rootMuted,font=\small]
+    \node[anchor=south west,text=rootPaper,font=\small]
       at ([xshift=.78cm,yshift=.62cm]current page.south west)
-      {Prof. Paulo Matias — UFSCar};
-    \node[anchor=south east,text=threat,font=\bfseries\fontsize{52}{52}\selectfont,
-      opacity=.18] at ([xshift=-.65cm,yshift=.5cm]current page.south east) {HAL};
+      {hardware real no rack do datacenter \quad|\quad Prof. Paulo Matias — UFSCar};
   \end{tikzpicture}
+\end{frame}
+
+\begin{frame}{O desafio, resumido em duas etapas}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \metric{1}{trigger}{A netlist pós-síntese de um SoC Rocket foi comprometida. Descubra a sequência escrita na memória que ativa o Trojan.}
+    \column{.48\linewidth}
+      \metric{2}{payload}{A palavra de 64 bits logo após o trigger altera o fluxo de controle. Derive-a para contornar a autenticação do Dropbear.}
+  \end{columns}
+  \vspace{.55cm}
+  \callout{Entradas disponíveis: netlist infectada, netlist limpa reproduzida e ELF do servidor. Saídas: trigger e payload completos.}
+  \source{Pwn2Win CTF 2020 — Hardware Trojan, enunciado e artefatos}{https://github.com/pwn2winctf/challenges-2020/tree/master/rev-pwn-hw-Hardware-Trojan}
+\end{frame}
+
+\begin{frame}{Um processador oferece muitos pontos de implantação}
+  \small
+  \begin{columns}[T,onlytextwidth]
+    \column{.43\linewidth}
+      \centering\includegraphics[width=.82\linewidth]{assets/jin-iccd12-fig1.png}
+    \column{.53\linewidth}
+      \eyebrow{dez Trojans, cinco categorias}
+      \begin{tightitemize}
+        \item memória de instruções: inserir ou substituir opcodes;
+        \item canal de comunicação: exfiltrar por UART/áudio;
+        \item entrada do usuário: capturar informação antes da proteção;
+        \item controle: desviar interrupções ou chamadas;
+        \item datapath: reconhecer e alterar uma computação criptográfica.
+      \end{tightitemize}
+      \vspace{.2cm}
+      \threatbox{Nosso caso cruza três pontos: observa escrita no DCache, mantém estado e modifica um branch no core.}
+  \end{columns}
+  \source{Jin, Maniatakos e Makris, “Exposing Vulnerabilities of Untrusted Computing Platforms”, ICCD 2012, Fig. 1}{https://www.jinyier.me/papers/ICCD12.pdf}
 \end{frame}
 
 \section{Mapa da aula}
@@ -259,6 +291,30 @@ $ ./prepare.sh
   \source{Zhang et al., “VeriTrust: Verification for Hardware Trust”, DAC 2013}{https://doi.org/10.1145/2463209.2488808}
 \end{frame}
 
+\begin{frame}{Lema 2: por que entradas D e saídas primárias bastam}
+  \defn{enunciado}{Se um sinal $S$ pode ser manipulado por um Trojan parasita, todo sinal logicamente dirigido por $S$ possui ao menos uma entrada dedicada de trigger.}
+  \vspace{.4cm}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.65cm,every node/.style={align=center}]
+    \node[draw=threat,fill=rootPanel,minimum width=1.6cm] (t) {trigger $t$};
+    \node[draw=signal,fill=rootPanel,minimum width=1.6cm,right=of t] (s) {sinal $S$};
+    \node[draw=rootLine,fill=rootPanel,minimum width=1.8cm,right=of s] (logic) {lógica\\descendente};
+    \node[draw=acid,fill=rootPanel,minimum width=2.5cm,right=of logic] (sink) {entrada D de FF\\ou saída primária};
+    \draw[->,rootMuted,thick] (t)--(s)--(logic)--(sink);
+    \uncover<2->{\draw[threat,very thick] (t.south west) rectangle (t.north east);
+      \node[text=threat,font=\scriptsize,below=.16cm of t]{Lema 1: sem $t$, seria apenas um bug};}
+    \uncover<3->{\node[draw=signal,very thick,fit=(s)(logic),inner sep=3pt] {};
+      \node[text=signal,font=\scriptsize,below=.16cm of logic]{a influência de $S$ propaga até um observável};}
+    \uncover<4->{\draw[acid,very thick] (sink.south west) rectangle (sink.north east);}
+  \end{tikzpicture}
+  \vspace{.6cm}
+  \only<1>{\callout{“Parasita” significa preservar toda função normal e acrescentar comportamento malicioso.}}
+  \only<2>{\callout{Pelo Lema 1, alterar $S$ sem remover função normal exige uma entrada dedicada que selecione o comportamento malicioso.}}
+  \only<3>{\callout{Qualquer descendente afetado por $S$ também pode ser manipulado; portanto herda dependência de algum trigger dedicado.}}
+  \only<4>{\callout{Logo, trace os cones que terminam em D/saída. Nets que não alcançam estado nem saída não alteram o comportamento observável.}}
+  \source{Zhang et al., “VeriTrust: Verification for Hardware Trust”, DAC 2013, Lemas 1–2}{https://doi.org/10.1145/2463209.2488808}
+\end{frame}
+
 \begin{frame}{VeriTrust: tracer, checker e a redução do espaço}
   \begin{columns}[T,onlytextwidth]
     \column{.48\linewidth}
@@ -277,7 +333,7 @@ $ ./prepare.sh
       \end{tightitemize}
   \end{columns}
   \vspace{.45cm}
-  \callout{Pelo Lema 2, basta observar entradas de elementos de estado e saídas primárias, não cada net interna.}
+  \callout{Aplicação do Lema 2: o tracer instrumenta somente cones que terminam em entradas D ou saídas primárias.}
   \vspace{.2cm}
   \muted{Garantia do paper: triggers dedicados de Trojans parasitas, sob testes de verificação confiáveis; testes incompletos aumentam falsos positivos.}
 \end{frame}
@@ -296,7 +352,7 @@ $ ./prepare.sh
     \bottomrule
   \end{tabular}
   \vspace{.2cm}
-  \threatbox{Não chamamos nosso script de “implementação do VeriTrust”: ele adota a redução do Lema 2, mas troca tracing dinâmico por um oráculo golden.}
+  \threatbox{Não chamamos nosso script de “implementação do VeriTrust”: preservamos a escolha de sinks do Lema 2, mas trocamos tracing dinâmico por um oráculo golden.}
 \end{frame}
 
 \begin{frame}{Como o write-up original localizava o Trojan}
@@ -311,6 +367,39 @@ $ ./prepare.sh
   \begin{columns}[T,onlytextwidth]
     \column{.48\linewidth}\threatbox{Viés: nomes de síntese e conhecimento prévio indicam onde olhar.}
     \column{.48\linewidth}\threatbox{Fragilidade: pequenas mudanças de síntese deslocam linhas, nets e módulos.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Antes de procurar: o que é um banco de registradores?}
+  \small
+  \defn{banco}{família de flip-flops no mesmo módulo com o mesmo stem após remover \texttt{[i]}, para índices contíguos $0\ldots n-1$.}
+  \vspace{.15cm}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.38cm]
+    \foreach \i in {0,1,2}{
+      \node[draw=rootLine,fill=rootPanel,minimum width=1.45cm,minimum height=.58cm] (f\i) at (1.85*\i,0) {\texttt{reg[\i]}};
+    }
+    \node at (5.55,0) {$\cdots$};
+    \node[draw=rootLine,fill=rootPanel,minimum width=1.65cm,minimum height=.58cm] (fn) at (7.1,0) {\texttt{reg[127]}};
+    \uncover<2->{\draw[decorate,decoration={brace,mirror,amplitude=5pt},acid,thick]
+      (-.8,-.45)--(8.0,-.45) node[midway,below=.22cm,text=acid]{stem \texttt{reg[]} + índices $0\ldots127$};}
+  \end{tikzpicture}
+  \vspace{.35cm}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \eyebrow{algoritmo}
+      \begin{tightitemize}
+        \item mantenha apenas gates sequenciais do delta;
+        \item remova o sufixo \texttt{[i]} e agrupe por módulo + stem;
+        \item aceite apenas índices sem lacunas desde zero.
+      \end{tightitemize}
+    \column{.48\linewidth}
+      \eyebrow{o que ainda não sabemos}
+      \begin{tightitemize}
+        \item se o banco é estado, PC, contador ou dados;
+        \item se seus nomes têm significado;
+        \item qual comportamento seu cone D implementa.
+      \end{tightitemize}
   \end{columns}
 \end{frame}
 
@@ -619,21 +708,25 @@ for root in roots:
 
 \begin{frame}[fragile]{Código: inferir a expressão sem hexadecimal conhecido}
   \begin{lstlisting}[style=python]
-common_inits = set(init_counts[0])
-for counts in init_counts[1:]:
-    common_inits &= set(counts)
-comparator_init = max(common_inits,
-    key=lambda v: sum(c[v] for c in init_counts))
+chain_inits = [
+    [init_literal(g)[0] for g in lut_sources]
+    for _, lut_sources, _ in chains
+]
+common_inits = set(chain_inits[0]).intersection(
+    *map(set, chain_inits[1:]))
+frequency = Counter(value for chain in chain_inits
+                    for value in chain)
+comparator_init = max(common_inits, key=frequency.__getitem__)
 
-equal_pairs = next((pairs for pairs in pairings(range(input_count))
-    if all(bool((comparator_init >> row) & 1) ==
-           all(bit(row, a) == bit(row, b) for a, b in pairs)
-           for row in range(table_width))), None)
+equal_pairs = next((pairs for pairs in pairings(list(range(input_count)))
+    if truth_table_matches_equalities(
+        comparator_init, table_width, pairs)), None)
   \end{lstlisting}
   \begin{columns}[T,onlytextwidth]
-    \column{.48\linewidth}\callout{Interseção: função compartilhada pelas cadeias.}
-    \column{.48\linewidth}\callout{Equivalência: teste exaustivo da hipótese legível.}
+    \column{.48\linewidth}\callout{\texttt{set}: exige que o INIT apareça em todas as cadeias.}
+    \column{.48\linewidth}\callout{\texttt{Counter}: só preserva multiplicidade para escolher o INIT compartilhado mais recorrente.}
   \end{columns}
+  \muted{Depois, a tabela inteira valida exaustivamente a interpretação como pares de igualdade.}
 \end{frame}
 
 \begin{frame}[fragile]{Demonstração 2 — descobrir LUTs e cadeias}
@@ -884,22 +977,80 @@ if graph_edges(graph) != graph_edges(raw_graph):
   \callout{Cortamos ancestrais das comparações, não a lógica que combina \codeword{pc\_equal} com \codeword{pc\_valid}.}
 \end{frame}
 
-\begin{frame}{Como o engine SMT evita enumerar todas as entradas}
+\begin{frame}{SAT encontra um modelo; ele não enumera por nós}
+  \begin{columns}[T,onlytextwidth]
+    \column{.33\linewidth}
+      \centering
+      \eyebrow{$F_0(a,b)=a\oplus b$}
+      \begin{tabular}{cc|c}
+        $a$ & $b$ & $F_0$\\ \midrule
+        0 & 0 & 0\\
+        0 & 1 & \color{signal}1\\
+        1 & 0 & \color{signal}1\\
+        1 & 1 & 0
+      \end{tabular}
+      \vspace{.15cm}
+      \muted{Sabemos pela tabela que há dois modelos.}
+    \column{.63\linewidth}
+      \begin{tikzpicture}[>=Stealth,node distance=.24cm,every node/.style={align=left,font=\small}]
+        \node[draw=signal,fill=rootPanel,text width=6.7cm] (q0) {$\operatorname{SAT}(F_0)$};
+        \uncover<2->{\node[draw=acid,fill=rootPanel,text width=6.7cm,below=of q0] (m1) {um resultado possível: $m_1=(a=1,b=0)$};}
+        \uncover<3->{\node[draw=amber,fill=rootPanel,text width=6.7cm,below=of m1] (q1) {$F_1=F_0\land\neg(a\land\neg b)$\\bloqueia exatamente $m_1$};}
+        \uncover<4->{\node[draw=acid,fill=rootPanel,text width=6.7cm,below=of q1] (m2) {$\operatorname{SAT}(F_1)\Rightarrow m_2=(a=0,b=1)$};}
+        \uncover<5->{\node[draw=threat,fill=rootPanel,text width=6.7cm,below=of m2] (q2) {$F_2=F_1\land\neg(\neg a\land b)$ é UNSAT};}
+      \end{tikzpicture}
+  \end{columns}
+  \vspace{.1cm}
+  \only<1>{\callout{SAT responde com um modelo qualquer; a ordem $(1,0)$, $(0,1)$ não é garantida.}}
+  \only<2-4>{\callout{Depois de cada modelo, acrescentamos uma cláusula que exclui somente aquela atribuição.}}
+  \only<5>{\callout{UNSAT após os dois bloqueios prova que a enumeração das soluções foi exaustiva.}}
+\end{frame}
+
+\begin{frame}{Na FSM, bloqueamos destinos — não vetores de entrada}
+  \defn{funções de próximo estado}{$D_i(s,x)$ é a função booleana do cone que alimenta o pino D do flip-flop de estado $i$.}
+  \vspace{.35cm}
+  \[
+    T(s,x,s')=\bigwedge_i \bigl(s'_i \leftrightarrow D_i(s,x)\bigr)
+  \]
   \centering
-  \begin{tikzpicture}[>=Stealth,node distance=.48cm]
-    \node[draw=acid,fill=rootPanel,minimum width=2.2cm] (s) {fixar estado $s$};
-    \node[draw=signal,fill=rootPanel,minimum width=2.2cm,right=of s] (sat) {SAT: obter $s'$};
-    \node[draw=amber,fill=rootPanel,minimum width=2.5cm,right=of sat] (block) {bloquear esse $s'$};
-    \node[draw=threat,fill=rootPanel,minimum width=2.0cm,right=of block] (unsat) {UNSAT};
-    \draw[->,rootMuted,thick] (s)--(sat)--(block);
-    \draw[->,rootMuted,thick] (block) to[bend left=32] node[above,font=\scriptsize]{nova consulta}(sat);
-    \draw[->,rootMuted,thick] (block)--(unsat);
+  \begin{tikzpicture}[>=Stealth,node distance=.42cm,every node/.style={align=center}]
+    \node[draw=acid,fill=rootPanel,minimum width=2.0cm] (fix) {fixar $s=n$};
+    \node[draw=signal,fill=rootPanel,minimum width=2.3cm,right=of fix] (sat) {SAT fornece\\$x$ e $s'=d$};
+    \node[draw=amber,fill=rootPanel,minimum width=2.4cm,right=of sat] (block) {adicionar\\$s'\neq d$};
+    \node[draw=threat,fill=rootPanel,minimum width=1.8cm,right=of block] (end) {UNSAT};
+    \draw[->,rootMuted,thick] (fix)--(sat)--(block);
+    \draw[->,rootMuted,thick] (block) to[bend left=30] node[above,font=\scriptsize]{outro destino}(sat);
+    \draw[->,rootMuted,thick] (block)--(end);
     \uncover<2->{\draw[signal,very thick] (sat.south west) rectangle (sat.north east);}
     \uncover<3->{\draw[amber,very thick] (block.south west) rectangle (block.north east);}
-    \uncover<4->{\draw[threat,very thick] (unsat.south west) rectangle (unsat.north east);}
+    \uncover<4->{\draw[threat,very thick] (end.south west) rectangle (end.north east);}
   \end{tikzpicture}
-  \vspace{.55cm}
-  \callout{O código do HAL adiciona $\neg(next\_state=s')$ após cada modelo. Assim enumera sucessores distintos, não $2^i$ combinações de entrada.}
+  \vspace{.45cm}
+  \only<1>{\callout{O cone D define simultaneamente todos os bits de $s'$; $x$ representa reset, comparadores, branch e demais entradas externas.}}
+  \only<2>{\callout{Um modelo prova que o destino $d$ é alcançável, mas é apenas uma das entradas $x$ que chegam a ele.}}
+  \only<3>{\callout{Bloquear $s'=d$ elimina todas as entradas que levam ao mesmo destino de uma vez.}}
+  \only<4>{\callout{UNSAT prova que todos os sucessores distintos de $n$ foram encontrados; a BFS repete o processo nos estados novos.}}
+\end{frame}
+
+\begin{frame}{A condição da aresta vem das mesmas funções D}
+  \[
+    C_{n\rightarrow d}(x)=
+    \bigwedge_i
+    \begin{cases}
+      D_i(n,x), & d_i=1\\
+      \neg D_i(n,x), & d_i=0
+    \end{cases}
+  \]
+  \begin{tikzpicture}[>=Stealth,node distance=.48cm,every node/.style={align=center}]
+    \node[draw=rootLine,fill=rootPanel,minimum width=2.5cm] (cones) {extrair $D_0,D_1,D_2$\\dos cones de D};
+    \node[draw=signal,fill=rootPanel,minimum width=2.5cm,right=of cones] (sub) {substituir\\$s=n$};
+    \node[draw=amber,fill=rootPanel,minimum width=2.8cm,right=of sub] (pol) {escolher $D_i$ ou $\neg D_i$\\pelos bits de $d$};
+    \node[draw=acid,fill=rootPanel,minimum width=2.2cm,right=of pol] (simp) {AND +\\simplificar};
+    \draw[->,rootMuted,thick] (cones)--(sub)--(pol)--(simp);
+  \end{tikzpicture}
+  \vspace{.5cm}
+  \uncover<2->{\callout{Exemplo real: para $3\rightarrow4$ e $d=100_2$, HAL forma $\neg D_0(3,x)\land\neg D_1(3,x)\land D_2(3,x)$.}}
+  \uncover<3->{\callout{A simplificação resulta em \codeword{pc\_valid\_and\_equal \& \textasciitilde reset}; aliases estruturais substituem \codeword{net\_ID}, e SymPy reduz a expressão final.}}
 \end{frame}
 
 \begin{frame}[fragile]{Código: uma macro e seu complemento por De Morgan}
@@ -1031,6 +1182,41 @@ pc[1:5] <- word[8:12]   ...   pc[31:35] <- word[56:60]
 pc[63:36] depende de word[52]
   \end{lstlisting}
 \end{frame}
+
+\begin{frame}{A palavra precisa atravessar uma interface textual}
+  \begin{columns}[T,onlytextwidth]
+    \column{.47\linewidth}
+      \centering
+      \eyebrow{um byte do comando}
+      \begin{tikzpicture}[x=.72cm,y=.72cm]
+        \foreach \i/\v in {0/0,1/1,2/0}{
+          \draw[fill=signal,opacity=.45,draw=signal] (\i,0) rectangle +(1,1);
+          \node at (\i+.5,.5) {\v};
+        }
+        \foreach \i in {3,...,7}{
+          \draw[fill=acid,opacity=.4,draw=acid] (\i,0) rectangle +(1,1);
+          \node at (\i+.5,.5) {$x$};
+        }
+        \node[text=signal,font=\scriptsize] at (1.5,-.4){livres: \texttt{010}};
+        \node[text=acid,font=\scriptsize] at (5.5,-.4){mapeados: cinco bits};
+      \end{tikzpicture}
+      \vspace{.4cm}
+      \[
+        \texttt{010xxxxx}_2 \in [\texttt{0x40},\texttt{0x5f}]
+      \]
+    \column{.49\linewidth}
+      \eyebrow{estratégia de codificação}
+      \begin{tightitemize}
+        \item a senha chega ao Dropbear como caracteres, não como um buffer binário arbitrário;
+        \item inicializamos cada byte com \codeword{0x40}, o caractere \codeword{@};
+        \item sobrescrevemos somente os cinco bits baixos recuperados;
+        \item qualquer combinação resultante fica entre \codeword{@} e \codeword{\_}, todos ASCII imprimíveis.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.35cm}
+  \threatbox{Imprimibilidade não é um detalhe do final: ela determina agora quais bits livres fixar antes de codificar contador e offset.}
+\end{frame}
+
 
 \begin{frame}[fragile]{Código: consumir papéis e descobrir o barramento}
   \begin{lstlisting}[style=python]
@@ -1230,8 +1416,8 @@ for source, (value, _) in assignments.items():
     command_value = (command_value & ~(1 << source)) | value << source
   \end{lstlisting}
   \begin{columns}[T,onlytextwidth]
-    \column{.48\linewidth}\callout{Conflitos entre campos são detectados.}
-    \column{.48\linewidth}\callout{O resultado precisa permanecer imprimível.}
+    \column{.48\linewidth}\callout{Conflitos entre contador, PC e extensão de sinal são detectados.}
+    \column{.48\linewidth}\callout{A checagem final confirma que todos os bytes continuam em \texttt{0x20..0x7e}.}
   \end{columns}
 \end{frame}
 
@@ -1326,13 +1512,14 @@ $ ./run.sh scripts/05_payload.py
 \end{frame}
 
 \begin{frame}{Referências para continuar}
-  \footnotesize
+  \scriptsize
   \begin{thebibliography}{9}
+    \bibitem{jin} Y. Jin, M. Maniatakos e Y. Makris. \newblock \paper{Exposing Vulnerabilities of Untrusted Computing Platforms}. \newblock ICCD, 2012. \href{https://www.jinyier.me/papers/ICCD12.pdf}{paper}.
     \bibitem{veritrust} J. Zhang et al. \newblock \paper{VeriTrust: Verification for Hardware Trust}. \newblock DAC, 2013. \href{https://doi.org/10.1145/2463209.2488808}{doi:10.1145/2463209.2488808}.
-    \bibitem{hal} M. Fyrbiak et al. \newblock \paper{HAL — The Missing Piece of the Puzzle for Hardware Reverse Engineering, Trojan Detection and Insertion}. \newblock IACR ePrint 2017/783.
-    \bibitem{fsm} M. Fyrbiak et al. \newblock \paper{On the Difficulty of FSM-based Hardware Obfuscation}. \newblock TCHES 2018(3), pp. 293--330.
-    \bibitem{dana} N. Albartus et al. \newblock \paper{DANA — Universal Dataflow Analysis for Gate-Level Netlist Reverse Engineering}. \newblock TCHES 2020(4), pp. 309--336.
-    \bibitem{xilinx} AMD/Xilinx. \newblock \paper{7 Series FPGAs Configurable Logic Block User Guide, UG474}. \newblock carry logic and LUT architecture.
+    \bibitem{hal} M. Fyrbiak et al. \newblock \paper{HAL — The Missing Piece of the Puzzle for Hardware Reverse Engineering, Trojan Detection and Insertion}. \newblock \href{https://eprint.iacr.org/2017/783}{IACR ePrint 2017/783}.
+    \bibitem{fsm} M. Fyrbiak et al. \newblock \paper{On the Difficulty of FSM-based Hardware Obfuscation}. \newblock \href{https://doi.org/10.13154/tches.v2018.i3.293-330}{TCHES 2018(3), 293--330}.
+    \bibitem{dana} N. Albartus et al. \newblock \paper{DANA — Universal Dataflow Analysis for Gate-Level Netlist Reverse Engineering}. \newblock \href{https://doi.org/10.13154/tches.v2020.i4.309-336}{TCHES 2020(4), 309--336}.
+    \bibitem{xilinx} AMD/Xilinx. \newblock \paper{7 Series FPGAs Configurable Logic Block User Guide}. \newblock \href{https://docs.amd.com/v/u/en-US/ug474_7Series_CLB}{UG474: carry logic and LUT architecture}.
   \end{thebibliography}
 \end{frame}
 

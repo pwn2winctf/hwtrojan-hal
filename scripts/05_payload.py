@@ -1,20 +1,12 @@
 """Derive the software anchors and encode the hardware command word."""
 
-import os
 import re
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 
-from scripts.netlist import RESULTS, read_result, write_result
+from scripts.netlist import RESULTS, ROOT, read_result, write_result
 
-CHALLENGE_DIR = Path(
-    os.environ.get(
-        "CHALLENGE_DIR",
-        Path.home() / "git/challenges-2020/rev-pwn-hw-Hardware-Trojan",
-    )
-)
-DROPBEAR = CHALLENGE_DIR / "dropbear"
+DROPBEAR = ROOT / "challenge" / "dropbear"
 
 
 @dataclass(frozen=True)

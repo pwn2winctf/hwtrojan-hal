@@ -28,6 +28,11 @@ O tema em `slides/theme.tex` replica o estilo visual clean das aulas em
 
 ```text
 .
+├── challenge/             # entradas originais, versionadas neste repositório
+│   ├── with_trojan.v
+│   ├── without_trojan.v
+│   ├── dropbear
+│   └── photo.jpg
 ├── prepare.sh
 ├── run.sh
 ├── scripts/
@@ -40,6 +45,7 @@ O tema em `slides/theme.tex` replica o estilo visual clean das aulas em
 │   └── 05_payload.py
 ├── sim/xilinx_subset.v
 ├── slides/
+│   ├── assets/
 │   ├── hardware-trojan.tex
 │   ├── theme.tex
 │   └── Makefile
@@ -47,13 +53,10 @@ O tema em `slides/theme.tex` replica o estilo visual clean das aulas em
 └── results/     # gerado
 ```
 
-Os netlists e o ELF são lidos, por padrão, de:
-
-```text
-~/git/challenges-2020/rev-pwn-hw-Hardware-Trojan
-```
-
-Use `CHALLENGE_DIR=/outro/caminho` para alterar esse diretório.
+As duas netlists, o ELF do Dropbear e a fotografia da montagem estão em
+`challenge/`. O pipeline não depende de outro clone de
+`pwn2winctf/challenges-2020`. Para experimentar outro conjunto compatível,
+`prepare.sh` ainda aceita `CHALLENGE_DIR=/outro/caminho`.
 
 ## Preparação
 
@@ -68,7 +71,7 @@ O pré-processamento:
 - usa uma build local do ABC vendorizado quando a versão do sistema é
   incompatível.
 
-Nenhum arquivo original em `CHALLENGE_DIR` é alterado.
+Nenhum arquivo original em `challenge/` é alterado.
 
 ## Executar
 
