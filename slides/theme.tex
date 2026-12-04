@@ -1,0 +1,113 @@
+% Tema copiado do estilo visual de ~/ensino/cybersec/2026-2/slides.
+\definecolor{rootBlack}{HTML}{080A0B}
+\definecolor{rootPanel}{HTML}{111618}
+\definecolor{rootPanelTwo}{HTML}{181E20}
+\definecolor{rootPaper}{HTML}{EDF1EC}
+\definecolor{rootMuted}{HTML}{94A09A}
+\definecolor{rootLine}{HTML}{2B3431}
+\definecolor{acid}{HTML}{B7F34A}
+\definecolor{threat}{HTML}{FF354D}
+\definecolor{underground}{HTML}{BD69FF}
+\definecolor{signal}{HTML}{56E6C2}
+\definecolor{amber}{HTML}{FFB84A}
+
+\mode<presentation>{
+  \usetheme{default}
+  \usecolortheme{default}
+  \setbeamertemplate{navigation symbols}{}
+  \setbeamertemplate{headline}{}
+}
+
+\setbeamercolor{background canvas}{bg=rootBlack}
+\setbeamercolor{normal text}{fg=rootPaper,bg=rootBlack}
+\setbeamercolor{frametitle}{fg=rootPaper,bg=rootBlack}
+\setbeamercolor{title}{fg=rootPaper,bg=rootBlack}
+\setbeamercolor{subtitle}{fg=acid,bg=rootBlack}
+\setbeamercolor{block title}{fg=rootBlack,bg=acid}
+\setbeamercolor{block body}{fg=rootPaper,bg=rootPanel}
+\setbeamercolor{alerted text}{fg=threat}
+\setbeamercolor{structure}{fg=acid}
+\setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+\setbeamerfont{title}{series=\bfseries,size=\huge}
+\setbeamerfont{subtitle}{size=\large}
+\setbeamerfont{block title}{series=\bfseries}
+\setbeamertemplate{itemize item}{\color{acid}\raisebox{0.18ex}{\scriptsize$\blacktriangleright$}}
+\setbeamertemplate{itemize subitem}{\color{signal}\raisebox{0.18ex}{\tiny$\blacktriangleright$}}
+\setlength{\parskip}{0.2em}
+
+\setbeamertemplate{frametitle}{%
+  \vspace{0.22cm}
+  \begin{beamercolorbox}[wd=\paperwidth,leftskip=0.65cm,rightskip=0.65cm]{frametitle}
+    \usebeamerfont{frametitle}\insertframetitle
+    \vspace{0.08cm}
+    \par\color{threat}\rule{\dimexpr\paperwidth-1.3cm\relax}{0.65pt}
+  \end{beamercolorbox}
+}
+
+\setbeamertemplate{footline}{%
+  \leavevmode
+  \hbox{%
+    \begin{beamercolorbox}[wd=.82\paperwidth,ht=2.8ex,dp=1.25ex,leftskip=.65cm]{normal text}
+      \color{rootMuted}\tiny\insertsectionhead
+    \end{beamercolorbox}%
+    \begin{beamercolorbox}[wd=.18\paperwidth,ht=2.8ex,dp=1.25ex,rightskip=.65cm plus1fil]{normal text}
+      \hfill\color{acid}\tiny\texttt{\insertframenumber/\inserttotalframenumber}
+    \end{beamercolorbox}%
+  }
+}
+
+\hypersetup{colorlinks=true,urlcolor=signal,linkcolor=acid}
+
+\newcommand{\eyebrow}[1]{{\color{acid}\small\bfseries\MakeUppercase{#1}}\par\vspace{0.28em}}
+\newcommand{\muted}[1]{{\color{rootMuted}#1}}
+\renewcommand{\accent}[1]{{\color{acid}\bfseries #1}}
+\newcommand{\redact}[1]{{\color{threat}\bfseries #1}}
+\newcommand{\signaltext}[1]{{\color{signal}\bfseries #1}}
+\newcommand{\source}[2]{\vfill{\color{rootMuted}\tiny Fonte: \href{#2}{#1}}}
+\newcommand{\sources}[1]{\vfill{\color{rootMuted}\tiny Fontes: #1}}
+
+\newcommand{\defn}[2]{%
+  \begin{beamercolorbox}[wd=\linewidth,sep=0.75em,rounded=true]{block body}
+    {\color{acid}\bfseries #1 é}\quad #2
+  \end{beamercolorbox}
+}
+\newcommand{\callout}[1]{%
+  \begin{beamercolorbox}[wd=.97\linewidth,sep=0.75em,rounded=true]{block body}#1\end{beamercolorbox}
+}
+\newcommand{\threatbox}[1]{%
+  \begin{tikzpicture}
+    \node[draw=threat,very thick,rounded corners=2pt,fill=rootPanel,
+      text=rootPaper,inner sep=8pt,text width=.86\linewidth] {#1};
+  \end{tikzpicture}
+}
+\newcommand{\metric}[3]{%
+  \begin{minipage}[t]{\linewidth}
+    {\color{acid}\bfseries\LARGE #1}\par
+    {\small\bfseries #2}\par
+    {\footnotesize\color{rootMuted}#3}
+  \end{minipage}
+}
+\newenvironment{tightitemize}{\begin{itemize}\setlength{\itemsep}{0.34em}\setlength{\parskip}{0pt}}{\end{itemize}}
+\newenvironment{compactitemize}{\begin{itemize}\setlength{\itemsep}{0.15em}\setlength{\parskip}{0pt}}{\end{itemize}}
+\newcommand{\sectiontag}[2]{%
+  \begin{tikzpicture}[remember picture,overlay]
+    \node[anchor=south east,text=threat,font=\bfseries\fontsize{42}{42}\selectfont,
+      opacity=.16] at ([xshift=-.45cm,yshift=.48cm]current page.south east) {#1};
+  \end{tikzpicture}
+  \eyebrow{#2}
+}
+
+\lstdefinestyle{rootcode}{
+  basicstyle=\ttfamily\scriptsize\color{rootPaper},
+  keywordstyle=\color{acid}\bfseries,
+  commentstyle=\color{rootMuted},
+  stringstyle=\color{signal},
+  showstringspaces=false,columns=fullflexible,keepspaces=true,
+  frame=single,framerule=0.5pt,rulecolor=\color{rootLine},
+  backgroundcolor=\color{rootPanel},
+  xleftmargin=0.4em,xrightmargin=0.4em,aboveskip=0.4em,belowskip=0.2em,
+  literate={á}{{\'a}}1 {à}{{\`a}}1 {ã}{{\~a}}1 {â}{{\^a}}1
+    {é}{{\'e}}1 {ê}{{\^e}}1 {í}{{\'i}}1
+    {ó}{{\'o}}1 {õ}{{\~o}}1 {ô}{{\^o}}1
+    {ú}{{\'u}}1 {ç}{{\c{c}}}1
+}

@@ -1,0 +1,1164 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[sfdefault,light]{FiraSans}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{tikz}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{amsmath}
+\usetikzlibrary{arrows.meta,calc,positioning,fit,matrix,shapes.geometric,decorations.pathreplacing}
+\input{theme.tex}
+
+\title{Hardware Trojan no Rocket}
+\subtitle{Da netlist ao payload, inteiramente com HAL}
+\author{Prof. Paulo Matias — UFSCar}
+\date{}
+
+\lstdefinestyle{python}{
+  style=rootcode,language=Python,
+  basicstyle=\ttfamily\fontsize{6.7}{7.7}\selectfont\color{rootPaper},
+  morekeywords={builtins,None,True,False}
+}
+\lstdefinestyle{terminal}{
+  style=rootcode,
+  basicstyle=\ttfamily\fontsize{9.2}{11}\selectfont\color{rootPaper},
+  keywordstyle=\color{acid}\bfseries,
+  morekeywords={hal,python,verilator,make,git}
+}
+\lstdefinestyle{verilog}{
+  style=rootcode,language=Verilog,
+  basicstyle=\ttfamily\fontsize{7}{8}\selectfont\color{rootPaper}
+}
+\newcommand{\codeword}[1]{\texttt{\color{signal}#1}}
+\newcommand{\oldtag}{\tikz[baseline=-.6ex]{\node[fill=threat,text=rootBlack,font=\bfseries\scriptsize,inner sep=3pt]{2020};}}
+\newcommand{\newtag}{\tikz[baseline=-.6ex]{\node[fill=acid,text=rootBlack,font=\bfseries\scriptsize,inner sep=3pt]{HOJE};}}
+\newcommand{\demohint}{\vfill\centering\muted{Minimize a apresentação, execute e volte para discutir a saída.}}
+\newcommand{\paper}[1]{{\color{signal}\bfseries #1}}
+
+\begin{document}
+
+\begin{frame}[plain]
+  \begin{tikzpicture}[remember picture,overlay]
+    \fill[rootBlack] (current page.south west) rectangle (current page.north east);
+    \draw[threat,line width=1.2pt] ([xshift=.7cm,yshift=-.7cm]current page.north west)
+      -- ([xshift=-.7cm,yshift=-.7cm]current page.north east);
+    \node[anchor=north west,text=acid,font=\bfseries\small]
+      at ([xshift=.72cm,yshift=-.95cm]current page.north west) {HARDWARE REVERSE ENGINEERING};
+    \node[anchor=west,text=rootPaper,font=\bfseries\fontsize{28}{31}\selectfont,
+      text width=12cm] at ([xshift=.75cm,yshift=.35cm]current page.west)
+      {Hardware Trojan no Rocket};
+    \node[anchor=west,text=signal,font=\fontsize{15}{18}\selectfont]
+      at ([xshift=.78cm,yshift=-1.15cm]current page.west)
+      {Da netlist ao payload, inteiramente com HAL};
+    \node[anchor=south west,text=rootMuted,font=\small]
+      at ([xshift=.78cm,yshift=.62cm]current page.south west)
+      {Prof. Paulo Matias — UFSCar};
+    \node[anchor=south east,text=threat,font=\bfseries\fontsize{52}{52}\selectfont,
+      opacity=.18] at ([xshift=-.65cm,yshift=.5cm]current page.south east) {HAL};
+  \end{tikzpicture}
+\end{frame}
+
+\section{Mapa da aula}
+
+\begin{frame}{O contrato desta aula}
+  \begin{columns}[T,onlytextwidth]
+    \column{.31\linewidth}\metric{1}{evidência}{cada conclusão aponta para gates, nets ou instruções}
+    \column{.31\linewidth}\metric{2}{automação}{nenhum resultado é copiado do write-up antigo}
+    \column{.31\linewidth}\metric{3}{reprodução}{cada bloco termina com uma demonstração real}
+  \end{columns}
+  \vspace{.55cm}
+  \threatbox{O objetivo não é “reconhecer uma LFSR”. É recuperar comportamento sem depender dessa percepção.}
+\end{frame}
+
+\begin{frame}{Ritmo: teoria $\rightarrow$ crítica $\rightarrow$ algoritmo $\rightarrow$ demo}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \eyebrow{trigger}
+      \begin{tightitemize}
+        \item ambiente e modelo HAL;
+        \item localização estrutural;
+        \item LUTs e cadeias CARRY4;
+        \item subgrafo sequencial e simulação.
+      \end{tightitemize}
+    \column{.48\linewidth}
+      \eyebrow{payload}
+      \begin{tightitemize}
+        \item recuperação automática da FSM;
+        \item contador, PC e branch;
+        \item conexão com o ELF;
+        \item geração do payload.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.45cm}
+  \callout{Cada bloco fecha com um comando real; a saída vira evidência para o próximo.}
+\end{frame}
+
+\begin{frame}{Trigger e payload são funções diferentes}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=1.05cm]
+    \node[draw=rootLine,fill=rootPanel,minimum width=2.3cm,minimum height=.8cm] (input) {evento raro};
+    \node[draw=rootLine,fill=rootPanel,minimum width=2.6cm,minimum height=.8cm,right=of input] (trigger) {lógica de trigger};
+    \node[draw=rootLine,fill=rootPanel,minimum width=2.6cm,minimum height=.8cm,right=of trigger] (state) {estado armado};
+    \node[draw=rootLine,fill=rootPanel,minimum width=2.6cm,minimum height=.8cm,right=of state] (payload) {lógica de payload};
+    \draw[->,rootMuted,thick] (input)--(trigger);
+    \draw[->,rootMuted,thick] (trigger)--(state);
+    \draw[->,rootMuted,thick] (state)--(payload);
+    \uncover<2->{\draw[->,acid,very thick] (input)--(trigger);\node[text=acid,font=\scriptsize,above=.1cm of trigger]{sequência de 128 bits};}
+    \uncover<3->{\draw[->,signal,very thick] (trigger)--(state);\node[text=signal,font=\scriptsize,below=.1cm of state]{FSM + contador};}
+    \uncover<4->{\draw[->,threat,very thick] (state)--(payload);\node[text=threat,font=\scriptsize,above=.1cm of payload]{inverte um branch};}
+  \end{tikzpicture}
+  \vspace{.65cm}
+  \only<1>{\callout{Primeiro separe as perguntas: “quando ativa?” e “o que muda?”.}}
+  \only<2>{\callout{O trigger precisa ser raro o bastante para sobreviver à verificação normal.}}
+  \only<3>{\callout{Estado sequencial permite reconhecer uma sequência, não apenas uma palavra.}}
+  \only<4>{\threatbox{O payload cruza a fronteira hardware/software: altera a autenticação do Dropbear.}}
+\end{frame}
+
+\begin{frame}{Encadeamento de evidências}
+  \centering
+  \resizebox{.97\linewidth}{!}{%
+  \begin{tikzpicture}[>=Stealth,node distance=.42cm,every node/.style={align=center}]
+    \node[draw=acid,fill=rootPanel,minimum width=1.8cm] (diff) {delta\\golden};
+    \node[draw=signal,fill=rootPanel,minimum width=1.8cm,right=of diff] (cmp) {LUTs +\\CARRY4};
+    \node[draw=signal,fill=rootPanel,minimum width=1.8cm,right=of cmp] (slice) {subgrafo\\sequencial};
+    \node[draw=amber,fill=rootPanel,minimum width=1.8cm,right=of slice] (fsm) {FSM\\SMT};
+    \node[draw=underground,fill=rootPanel,minimum width=1.8cm,right=of fsm] (ctrl) {PC +\\contador};
+    \node[draw=threat,fill=rootPanel,minimum width=1.8cm,right=of ctrl] (elf) {ELF +\\payload};
+    \draw[->,rootMuted,thick] (diff)--(cmp)--(slice)--(fsm)--(ctrl)--(elf);
+  \end{tikzpicture}}
+  \vspace{.65cm}
+  \callout{Cada etapa consome estrutura descoberta, não uma constante da resposta.}
+\end{frame}
+
+\section{Preparação e modelo HAL}
+
+\begin{frame}{Netlist no HAL: grafo tipado, não texto Verilog}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=1.0cm]
+    \node[draw=acid,fill=rootPanel,minimum width=2.1cm,minimum height=.75cm] (g1) {Gate \texttt{LUT6}};
+    \node[draw=signal,fill=rootPanel,minimum width=2.1cm,minimum height=.75cm,right=2.3cm of g1] (g2) {Gate \texttt{FDRE}};
+    \node[draw=rootLine,fill=rootPanelTwo,minimum width=2cm,minimum height=.58cm] (n) at ($(g1)!0.5!(g2)$) {Net};
+    \draw[->,rootMuted,thick] (g1)--node[above,font=\scriptsize]{Endpoint source}(n);
+    \draw[->,rootMuted,thick] (n)--node[above,font=\scriptsize]{Endpoint destination}(g2);
+    \uncover<2->{\draw[acid,very thick] (g1) circle [x radius=1.35cm,y radius=.7cm];\node[text=acid,font=\scriptsize,below=.3cm of g1]{tipo + pinos + INIT};}
+    \uncover<3->{\draw[signal,very thick] (g2) circle [x radius=1.35cm,y radius=.7cm];\node[text=signal,font=\scriptsize,below=.3cm of g2]{D, Q, C, CE, R};}
+  \end{tikzpicture}
+  \vspace{.75cm}
+  \callout{Consultas estruturais sobrevivem a nomes pouco amigáveis; \texttt{grep} não conhece direção, pinos nem função booleana.}
+\end{frame}
+
+\begin{frame}[fragile]{Como o write-up de 2020 preparava o material}
+  \oldtag\quad \accent{arquivo textual como interface de análise}
+  \begin{lstlisting}[style=terminal,basicstyle=\ttfamily\fontsize{8}{9.2}\selectfont\color{rootPaper}]
+grep -Pzo '(?s)module Rocket\n.*?endmodule' \
+  with_trojan.v > Rocket.v
+grep -Pzo '(?s)module RocketTile\n.*?endmodule' \
+  with_trojan.v > RocketTile.v
+  \end{lstlisting}
+  \begin{tightitemize}
+    \item módulos separados para reduzir o volume visual;
+    \item patches manuais para sintaxe e portas vetoriais;
+    \item referências por número de linha e nomes de síntese.
+  \end{tightitemize}
+  \threatbox{Limite: a representação usada na análise não preservava uma API de grafo nem garantia reprodutibilidade após ressíntese.}
+\end{frame}
+
+\begin{frame}{Hoje: pré-processar somente incompatibilidades observadas}
+  \newtag\quad \accent{preservar sem “corrigir” o circuito}
+  \begin{tikzpicture}[>=Stealth,node distance=.55cm]
+    \node[draw=signal,fill=rootPanel,minimum width=2.4cm] (orig) {netlist original};
+    \node[draw=acid,fill=rootPanel,minimum width=2.7cm,right=of orig] (prep) {\texttt{preprocess.py}};
+    \node[draw=signal,fill=rootPanel,minimum width=2.7cm,right=of prep] (hal) {importador HAL};
+    \node[draw=amber,fill=rootPanel,minimum width=2.4cm,right=of hal] (obj) {grafo em memória};
+    \draw[->,rootMuted,thick] (orig)--(prep)--(hal)--(obj);
+    \uncover<2->{\node[text=acid,font=\scriptsize,below=.2cm of prep]{INIT vira atributo};}
+    \uncover<3->{\node[text=signal,font=\scriptsize,above=.2cm of prep]{IBUFG $\rightarrow$ IBUF};}
+    \uncover<4->{\node[text=amber,font=\scriptsize,below=.2cm of hal]{ABC compatível local};}
+  \end{tikzpicture}
+  \vspace{.55cm}
+  \callout{As transformações são sintáticas e registradas; nenhuma gate funcional é inventada.}
+\end{frame}
+
+\begin{frame}[fragile]{Código: preservar \texttt{INIT} antes da importação}
+  \begin{columns}[T,onlytextwidth]
+    \column{.62\linewidth}
+      \begin{lstlisting}[style=python]
+for match in INSTANCE.finditer(source):
+    cell, params, name, ports = match.groups()
+    init = INIT.search(params or "")
+    if init:
+        attrs.append(
+            f'(* HAL_INIT = "{init.group(1)}" *)'
+        )
+    if cell == "IBUFG":
+        cell = "IBUF"
+      \end{lstlisting}
+    \column{.34\linewidth}
+      \eyebrow{invariantes}
+      \begin{tightitemize}
+        \item valor e largura do literal são preservados;
+        \item apenas o alias ausente é normalizado;
+        \item arquivos de origem ficam intactos.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.25cm}
+  \callout{Depois do import, \texttt{restore\_lut\_inits()} reconstrói a função booleana consumida pelo HAL.}
+\end{frame}
+
+\begin{frame}{O que o paper do HAL prometia — e o que usamos}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \eyebrow{Fyrbiak et al., HAL}
+      \begin{tightitemize}
+        \item modelo comum para netlists gate-level;
+        \item navegação, funções booleanas e manipulação;
+        \item plugins para análises defensivas e ofensivas;
+        \item detecção/inserção de Trojans como casos de uso.
+      \end{tightitemize}
+    \column{.48\linewidth}
+      \eyebrow{nossa concretização}
+      \begin{tightitemize}
+        \item Python API do pacote \texttt{hal-emsec-git};
+        \item \texttt{SubgraphNetlistDecorator};
+        \item \texttt{BooleanFunction} + SMT;
+        \item \texttt{solve\_fsm} hoje disponível como engine.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.35cm}
+  \callout{O framework não fornece a resposta do desafio: ele fornece os objetos e solvers com que construímos uma análise auditável.}
+  \source{Fyrbiak et al., “HAL — The Missing Piece…”, IACR ePrint 2017/783}{https://eprint.iacr.org/2017/783}
+\end{frame}
+
+\begin{frame}[fragile]{Demonstração 0 — preparar o workspace}
+  \vspace{1.2cm}
+  \begin{lstlisting}[style=terminal]
+$ ./prepare.sh
+  \end{lstlisting}
+  \demohint
+\end{frame}
+
+\section{Localização estrutural}
+
+\begin{frame}{VeriTrust: a ideia não é “comparar duas netlists”}
+  \defn{VeriTrust}{uma técnica de detecção que usa os cantos não ativados pela verificação como \emph{don't-cares} e procura entradas redundantes de trigger.}
+  \vspace{.45cm}
+  \centering
+  \begin{tikzpicture}[x=.75cm,y=.62cm]
+    \draw[step=1,rootLine] (0,0) grid (4,4);
+    \foreach \x in {0,...,3}\foreach \y in {0,...,3}{\node at (\x+.5,\y+.5) {\scriptsize $f$};}
+    \uncover<2->{\fill[threat,opacity=.55] (2,2) rectangle (4,3);\node[text=rootPaper] at (3,2.5){não ativado};}
+    \uncover<3->{\draw[acid,very thick] (2,2) rectangle (4,3);\node[text=acid,font=\scriptsize] at (5.3,2.5){don't-care};}
+    \uncover<4->{\node[draw=signal,fill=rootPanel,text width=4cm,align=center] at (8,2){simplificar $f$\\entrada de trigger desaparece};}
+  \end{tikzpicture}
+  \source{Zhang et al., “VeriTrust: Verification for Hardware Trust”, DAC 2013}{https://doi.org/10.1145/2463209.2488808}
+\end{frame}
+
+\begin{frame}{VeriTrust: tracer, checker e a redução do espaço}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \eyebrow{tracer}
+      \begin{tightitemize}
+        \item instrumenta produtos SOP e somas POS;
+        \item registra termos nunca ativados pelos testes;
+        \item descarta termos já cobertos para reduzir memória.
+      \end{tightitemize}
+    \column{.48\linewidth}
+      \eyebrow{checker}
+      \begin{tightitemize}
+        \item transforma termos não ativados em don't-cares;
+        \item simplifica a função;
+        \item procura entradas agora redundantes.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.45cm}
+  \callout{Pelo Lema 2, basta observar entradas de elementos de estado e saídas primárias, não cada net interna.}
+  \vspace{.2cm}
+  \muted{Garantia do paper: triggers dedicados de Trojans parasitas, sob testes de verificação confiáveis; testes incompletos aumentam falsos positivos.}
+\end{frame}
+
+\begin{frame}{VeriTrust versus a adaptação desta aula}
+  \scriptsize
+  \begin{tabular}{>{\color{rootMuted}}p{2.3cm}>{\color{signal}}p{4.8cm}>{\color{acid}}p{4.8cm}}
+    \toprule
+      & VeriTrust & nossa análise \\
+    \midrule
+    evidência & suíte de verificação e termos não ativados & netlist limpa como modelo golden \\
+    unidade & cone de D/saída e entradas redundantes & gates sem correspondência + fronteiras \\
+    força & independe do estilo do Trojan parasita & delta exato para este par de builds \\
+    limite & requer testes confiáveis; falsos positivos & não detecta alteração presente também no golden \\
+    comum & \multicolumn{2}{l}{começar por estado/saídas e reduzir o espaço antes da inspeção} \\
+    \bottomrule
+  \end{tabular}
+  \vspace{.2cm}
+  \threatbox{Não chamamos nosso script de “implementação do VeriTrust”: ele adota a redução do Lema 2, mas troca tracing dinâmico por um oráculo golden.}
+\end{frame}
+
+\begin{frame}{Como o write-up original localizava o Trojan}
+  \oldtag
+  \begin{tightitemize}
+    \item partia da dica: acesso à escrita do DCache e ao controle de fluxo;
+    \item procurava manualmente a net do barramento de dados;
+    \item comparava fanouts e strings “suspeitas” como \codeword{trig\_pc};
+    \item seguia referências de linha em arquivos separados com \texttt{grep}.
+  \end{tightitemize}
+  \vspace{.45cm}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}\threatbox{Viés: nomes de síntese e conhecimento prévio indicam onde olhar.}
+    \column{.48\linewidth}\threatbox{Fragilidade: pequenas mudanças de síntese deslocam linhas, nets e módulos.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Golden differential: a seleção em quatro movimentos}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.65cm]
+    \node[draw=rootLine,fill=rootPanel,minimum width=2.2cm] (match) {match de gates};
+    \node[draw=rootLine,fill=rootPanel,minimum width=2.2cm,right=of match] (seq) {FFs do delta};
+    \node[draw=rootLine,fill=rootPanel,minimum width=2.2cm,right=of seq] (bank) {bancos indexados};
+    \node[draw=rootLine,fill=rootPanel,minimum width=2.2cm,right=of bank] (bound) {fronteiras};
+    \draw[->,rootMuted,thick] (match)--(seq)--(bank)--(bound);
+    \uncover<2->{\draw[acid,very thick] (match.south west) rectangle (match.north east);\node[text=acid,font=\scriptsize,below=.18cm of match]{módulo, instância, tipo};}
+    \uncover<3->{\draw[signal,very thick] (seq.south west) rectangle (seq.north east);\draw[signal,very thick] (bank.south west) rectangle (bank.north east);}
+    \uncover<4->{\draw[threat,very thick] (bound.south west) rectangle (bound.north east);\node[text=threat,font=\scriptsize,below=.18cm of bound]{entra/sai do delta};}
+  \end{tikzpicture}
+  \vspace{.65cm}
+  \callout{Resultado: bancos novos de 128, 64, 5 e 3 bits antes de interpretar qualquer identificador.}
+\end{frame}
+
+\begin{frame}[fragile]{Código: delta e fronteiras são consultas de grafo}
+  \begin{columns}[T,onlytextwidth]
+    \column{.62\linewidth}
+      \begin{lstlisting}[style=python]
+clean = load_project("clean")
+trojan = load_project("trojan")
+delta = added_gates(clean, trojan)
+state_delta = [g for g in delta
+    if g.type.has_property(sequential)]
+banks = indexed_banks(state_delta)
+
+for gate in delta:
+    for net in gate.get_fan_out_nets():
+        if any(e.gate not in delta
+               for e in net.get_destinations()):
+            outputs[net] += 1
+      \end{lstlisting}
+    \column{.34\linewidth}
+      \eyebrow{leitura detalhada}
+      \begin{tightitemize}
+        \item \codeword{added\_gates}: correspondência, não substring;
+        \item propriedade do tipo identifica FF;
+        \item endpoint fora do conjunto define saída de fronteira.
+      \end{tightitemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Resultado da localização}
+  \begin{columns}[T,onlytextwidth]
+    \column{.24\linewidth}\metric{128}{FDSE}{maior banco novo}
+    \column{.24\linewidth}\metric{64}{FDRE}{banco ligado ao PC}
+    \column{.24\linewidth}\metric{5}{FDRE}{contador de eventos}
+    \column{.24\linewidth}\metric{3}{FDRE}{estado da FSM}
+  \end{columns}
+  \vspace{.65cm}
+  \callout{Os nomes \codeword{trig\_*} aparecem apenas na saída, depois de a seleção estrutural já estar feita.}
+\end{frame}
+
+\begin{frame}[fragile]{Demonstração 1 — localizar sem strings suspeitas}
+  \vspace{1.2cm}
+  \begin{lstlisting}[style=terminal]
+$ ./run.sh scripts/01_inventory.py
+  \end{lstlisting}
+  \demohint
+\end{frame}
+
+\section{LUTs e comparadores}
+
+\begin{frame}{Uma LUT6 é uma tabela verdade de 64 bits}
+  \centering
+  \begin{tikzpicture}[>=Stealth]
+    \node[draw=signal,fill=rootPanel,minimum width=2.4cm,minimum height=2.5cm] (lut) at (6,0) {\Large LUT6};
+    \foreach \i in {0,...,5}{
+      \draw[->,rootMuted] (2.3,{1.25-.5*\i}) -- (lut.west |- {0,1.25-.5*\i});
+      \node[anchor=east,text=rootMuted] at (2.2,{1.25-.5*\i}) {$I_\i$};
+    }
+    \draw[->,rootMuted] (lut.east)--(9.5,0) node[right]{$O$};
+    \uncover<2->{\node[draw=acid,fill=rootPanelTwo,text width=4.2cm,align=center] at (12,0){índice $= I_5\ldots I_0$\\$O=\texttt{INIT}[\text{índice}]$};}
+    \uncover<3->{\node[text=signal,font=\small] at (6,-2){$2^6=64$ resultados armazenados};}
+  \end{tikzpicture}
+  \vspace{.25cm}
+  \callout{Interpretar \texttt{INIT} significa reconstruir função booleana, não atribuir significado pelo valor hexadecimal.}
+\end{frame}
+
+\begin{frame}{Exemplo trabalhado: igualdade em três pares}
+  \begin{columns}[T,onlytextwidth]
+    \column{.50\linewidth}
+      \begin{tabular}{c c c c c c|c}
+        \color{rootMuted}$I_5$&\color{rootMuted}$I_4$&\color{rootMuted}$I_3$&\color{rootMuted}$I_2$&\color{rootMuted}$I_1$&\color{rootMuted}$I_0$&\color{acid}$O$\\
+        0&0&0&0&0&0&1\\
+        0&0&0&0&1&1&1\\
+        0&0&1&1&0&0&1\\
+        1&1&1&1&1&1&1\\
+      \end{tabular}
+    \column{.46\linewidth}
+      \only<1>{\callout{Liste todas as linhas em que o bit de \texttt{INIT} vale 1.}}
+      \only<2>{\callout{Teste todos os pareamentos perfeitos das seis entradas.}}
+      \only<3->{\threatbox{$O=(I_0\leftrightarrow I_1)\land(I_2\leftrightarrow I_3)\land(I_4\leftrightarrow I_5)$}}
+  \end{columns}
+  \vspace{.55cm}
+  \uncover<3->{\centering\signaltext{A explicação foi inferida exaustivamente nas 64 linhas.}}
+\end{frame}
+
+\begin{frame}{CARRY4: quando o carry vira um AND em cascata}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.45cm]
+    \node[draw=rootLine,fill=rootPanel,minimum width=1.5cm] (c0) {CARRY4};
+    \node[draw=rootLine,fill=rootPanel,minimum width=1.5cm,right=of c0] (c1) {CARRY4};
+    \node[draw=rootLine,fill=rootPanel,minimum width=1.5cm,right=of c1] (c2) {CARRY4};
+    \node[draw=rootLine,fill=rootPanel,minimum width=1.5cm,right=of c2] (c3) {CARRY4};
+    \draw[->,rootMuted,thick] (c0)--(c1)--(c2)--(c3);
+    \foreach \x in {c0,c1,c2,c3}{\draw[->,rootMuted] ($ (\x.south)+(0,-.65) $)--(\x.south) node[midway,right,font=\tiny]{$S[3:0]$};}
+    \uncover<2->{\node[text=acid,font=\scriptsize,above=.2cm of c0]{CYINIT=1};\draw[->,acid,very thick] (c0)--(c1);}
+    \uncover<3->{\draw[->,signal,very thick] (c1)--(c2);\draw[->,signal,very thick] (c2)--(c3);}
+    \uncover<4->{\node[draw=threat,fill=rootPanel,right=.55cm of c3]{todos os $S=1$};\draw[->,threat,very thick](c3)--+(1.8,0);}
+  \end{tikzpicture}
+  \vspace{.65cm}
+  \callout{Com \texttt{DI=0}, o carry só atravessa toda a cadeia se todas as comparações locais forem verdadeiras.}
+\end{frame}
+
+\begin{frame}{Como o write-up original chegou aos comparadores}
+  \oldtag
+  \begin{tightitemize}
+    \item já seguia uma net escolhida pela dica do DCache;
+    \item percebeu visualmente o “valor mágico” \codeword{64'h9009...};
+    \item escreveu \texttt{lut.py} para listar as linhas verdadeiras;
+    \item seguiu manualmente portas \texttt{CI/CO} até \codeword{trigA} e \codeword{trigB}.
+  \end{tightitemize}
+  \vspace{.45cm}
+  \threatbox{Limite: o valor do comparador e o ponto de partida já eram conhecidos; outras LUTs iguais no SoC geram centenas de falsos candidatos.}
+\end{frame}
+
+\begin{frame}{Nova abordagem: contexto antes da função}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.55cm]
+    \node[draw=acid,fill=rootPanel,minimum width=2.2cm] (fsm) {cone D da FSM};
+    \node[draw=signal,fill=rootPanel,minimum width=2.2cm,right=of fsm] (chains) {raízes CARRY4};
+    \node[draw=signal,fill=rootPanel,minimum width=2.2cm,right=of chains] (inits) {INIT comum};
+    \node[draw=amber,fill=rootPanel,minimum width=2.2cm,right=of inits] (proof) {prova funcional};
+    \draw[->,rootMuted,thick] (fsm)--(chains)--(inits)--(proof);
+  \end{tikzpicture}
+  \vspace{.55cm}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}\callout{Estrutura reduz o universo antes de olhar valores.}
+    \column{.48\linewidth}\callout{Tabela verdade valida semântica sem nome de net.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Código: reconstruir cadeias pela conectividade \texttt{CI}}
+  \begin{columns}[T,onlytextwidth]
+    \column{.64\linewidth}
+      \begin{lstlisting}[style=python]
+carry_gates = {g for g in fsm_logic
+               if g.type.name == "CARRY4"}
+children = {g: [] for g in carry_gates}
+for gate in carry_gates:
+    ci = gate.get_fan_in_net("CI")
+    parent = next((e.gate for e in ci.get_sources()
+                   if e.gate in carry_gates), None)
+    (roots if parent is None
+           else children[parent]).append(gate)
+
+for root in roots:
+    chain = [root]
+    while len(children[chain[-1]]) == 1:
+        chain.append(children[chain[-1]][0])
+      \end{lstlisting}
+    \column{.32\linewidth}
+      \eyebrow{por que funciona?}
+      \begin{tightitemize}
+        \item raiz não recebe carry de outro CARRY4;
+        \item filho recebe \texttt{CI} do estágio anterior;
+        \item comprimento é resultado, não filtro.
+      \end{tightitemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Código: inferir a expressão sem hexadecimal conhecido}
+  \begin{lstlisting}[style=python]
+common_inits = set(init_counts[0])
+for counts in init_counts[1:]:
+    common_inits &= set(counts)
+comparator_init = max(common_inits,
+    key=lambda v: sum(c[v] for c in init_counts))
+
+equal_pairs = next((pairs for pairs in pairings(range(input_count))
+    if all(bool((comparator_init >> row) & 1) ==
+           all(bit(row, a) == bit(row, b) for a, b in pairs)
+           for row in range(table_width))), None)
+  \end{lstlisting}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}\callout{Interseção: função compartilhada pelas cadeias.}
+    \column{.48\linewidth}\callout{Equivalência: teste exaustivo da hipótese legível.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Demonstração 2 — descobrir LUTs e cadeias}
+  \vspace{1.2cm}
+  \begin{lstlisting}[style=terminal]
+$ ./run.sh scripts/02_trigger.py
+  \end{lstlisting}
+  \demohint
+\end{frame}
+
+\section{Subgrafo e simulação}
+
+\begin{frame}{Um circuito sequencial genérico já é um simulador}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.65cm]
+    \node[draw=signal,fill=rootPanel,minimum width=2.5cm,minimum height=.85cm] (state) {estado $x_t$};
+    \node[draw=acid,fill=rootPanel,minimum width=3.0cm,minimum height=.85cm,right=of state] (f) {$F(x_t,u_t)$};
+    \node[draw=signal,fill=rootPanel,minimum width=2.5cm,minimum height=.85cm,right=of f] (next) {$x_{t+1}$};
+    \draw[->,rootMuted,thick] (state)--(f)--(next);
+    \draw[->,rootMuted,thick] ($(f.north)+(0,1)$)--node[right,font=\scriptsize]{$u_t$}(f.north);
+    \draw[->,rootMuted,thick] (next.south) to[bend left=25] (state.south);
+    \uncover<2->{\node[text=acid,font=\small,below=.75cm of f]{LFSR é apenas um caso particular de $F$};}
+  \end{tikzpicture}
+  \vspace{.55cm}
+  \callout{Se preservarmos FFs e o cone combinacional de D/CE, não precisamos classificar o circuito para executá-lo.}
+\end{frame}
+
+\begin{frame}{Como o write-up original recuperava a sequência}
+  \oldtag
+  \begin{tightitemize}
+    \item percebeu o deslocamento entre 128 flip-flops;
+    \item reconheceu três LUT2 com \texttt{INIT=4'h6} como XOR;
+    \item inferiu taps 120, 125, 126 e 127;
+    \item reimplementou a recorrência em \texttt{lfsr.py}.
+  \end{tightitemize}
+  \vspace{.35cm}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}\threatbox{Risco: erro de bit order, enable, reset ou polaridade.}
+    \column{.48\linewidth}\threatbox{Especialização: outro gerador exigiria novo reconhecedor.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Nova abordagem: cortar uma fatia executável}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.5cm]
+    \node[draw=rootLine,fill=rootPanel,minimum width=2cm] (ff) {banco FF};
+    \node[draw=rootLine,fill=rootPanel,minimum width=2cm,left=of ff] (d) {cone de D};
+    \node[draw=rootLine,fill=rootPanel,minimum width=2cm,above=of d] (ce) {cone de CE};
+    \node[draw=rootLine,fill=rootPanel,minimum width=2cm,left=of d] (const) {constantes};
+    \node[draw=rootLine,fill=rootPanel,minimum width=2cm,right=1cm of ff] (verilog) {Verilog};
+    \draw[->,rootMuted] (const)--(d)--(ff)--(verilog);
+    \draw[->,rootMuted] (ce)--(ff);
+    \uncover<2->{\node[draw=acid,fit=(d)(ce)(ff)(const),inner sep=8pt]{};}
+    \uncover<3->{\draw[->,signal,very thick] (ff)--(verilog);\node[text=signal,font=\scriptsize,below=.18cm of verilog]{ports: clk/reset/Q};}
+    \uncover<4->{\node[draw=threat,fill=rootPanel,right=.55cm of verilog]{Verilator};\draw[->,threat,very thick](verilog)--+(2.1,0);}
+  \end{tikzpicture}
+  \vspace{.5cm}
+  \callout{O slice contém 128 FFs e 18 gates combinacionais: a recorrência continua sendo a da netlist.}
+\end{frame}
+
+\begin{frame}[fragile]{Código: selecionar a fronteira do subgrafo}
+  \begin{lstlisting}[style=python]
+starts = [data_input(gate) for gate in state]
+for gate in state:
+    enable = gate.get_fan_in_net("CE")
+    if enable is not None:
+        starts.append(enable)
+logic = combinational_cone(netlist, starts)
+selected = set(state) | set(logic)
+
+boundary_inputs = set()
+for gate in selected:
+    for net in gate.get_fan_in_nets():
+        if not any(e.gate in selected for e in net.get_sources()):
+            boundary_inputs.add(net)
+  \end{lstlisting}
+  \callout{A fronteira é calculada por conectividade. Nesta fatia ela reduz a clock e reset.}
+\end{frame}
+
+\begin{frame}[fragile]{Código: copiar e exportar sem reescrever lógica}
+  \begin{columns}[T,onlytextwidth]
+    \column{.63\linewidth}
+      \begin{lstlisting}[style=python]
+partial = SubgraphNetlistDecorator(netlist).\
+    copy_subgraph_netlist(list(selected), False)
+
+for bit, gate in enumerate(state):
+    q = partial.get_net_by_id(
+        gate.get_fan_out_net("Q").id)
+    q.set_name(f"state_{bit}")
+    partial.mark_global_output_net(q)
+
+NetlistWriterManager.write(
+    partial, "results/sequential_slice.v")
+      \end{lstlisting}
+    \column{.33\linewidth}
+      \eyebrow{semântica preservada}
+      \begin{tightitemize}
+        \item mesmos IDs;
+        \item mesmos tipos de gates;
+        \item mesmas INITs;
+        \item apenas ports renomeados.
+      \end{tightitemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Resultado da simulação gate-level}
+  \begin{columns}[T,onlytextwidth]
+    \column{.31\linewidth}\metric{128}{flip-flops}{detectados estruturalmente}
+    \column{.31\linewidth}\metric{18}{gates}{cone combinacional exportado}
+    \column{.31\linewidth}\metric{14.233.878}{ciclos}{até o prefixo público}
+  \end{columns}
+  \vspace{.65cm}
+  \begin{lstlisting}[style=terminal,basicstyle=\ttfamily\fontsize{8.3}{10}\selectfont\color{rootPaper}]
+STATE=7d4e586625642e31477b52422d465443
+trigger/flag: CTF-BR{G1.d%fXN}
+  \end{lstlisting}
+\end{frame}
+
+\begin{frame}[fragile]{Demonstração 3 — executar o circuito extraído}
+  \vspace{1.2cm}
+  \begin{lstlisting}[style=terminal]
+$ ./run.sh scripts/02_trigger.py
+  \end{lstlisting}
+  \demohint
+\end{frame}
+
+\begin{frame}[plain]
+  \begin{tikzpicture}[remember picture,overlay]
+    \fill[rootBlack] (current page.south west) rectangle (current page.north east);
+    \node[text=acid,font=\bfseries\fontsize{32}{36}\selectfont] at (current page.center) {INTERVALO};
+    \node[text=rootMuted,font=\large,below=.55cm of current page.center] {na volta: recuperação automática da FSM};
+    \node[anchor=south east,text=threat,font=\bfseries\fontsize{54}{54}\selectfont,opacity=.18]
+      at ([xshift=-.65cm,yshift=.5cm]current page.south east) {FSM};
+  \end{tikzpicture}
+\end{frame}
+
+\section{Recuperação da FSM}
+
+\begin{frame}{FSM: memória, transição e saída}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.65cm]
+    \node[draw=signal,fill=rootPanel,minimum width=2.6cm] (mem) {estado $S$};
+    \node[draw=acid,fill=rootPanel,minimum width=3.0cm,left=of mem] (delta) {$\delta(S,I)$};
+    \node[draw=amber,fill=rootPanel,minimum width=2.5cm,right=of mem] (lambda) {$\lambda(S,I)$};
+    \draw[->,rootMuted,thick] (delta)--(mem)--(lambda);
+    \draw[->,rootMuted,thick] (mem.south) to[bend left=28] (delta.south);
+    \draw[->,rootMuted] ($(delta.north)+(0,1)$)--node[right,font=\scriptsize]{$I$}(delta.north);
+    \uncover<2->{\draw[signal,very thick] (mem.south west) rectangle (mem.north east);\node[text=signal,font=\scriptsize,below=.2cm of mem]{FFs};}
+    \uncover<3->{\draw[acid,very thick] (delta.south west) rectangle (delta.north east);\node[text=acid,font=\scriptsize,below=.2cm of delta]{cone D};}
+    \uncover<4->{\draw[amber,very thick] (lambda.south west) rectangle (lambda.north east);\node[text=amber,font=\scriptsize,below=.2cm of lambda]{controle};}
+  \end{tikzpicture}
+  \vspace{.6cm}
+  \defn{FSM}{$(S,I,\delta,s_0,O,\lambda)$; recuperar apenas FFs não basta: precisamos de estados alcançáveis e condições das arestas.}
+\end{frame}
+
+\begin{frame}{Paper de 2018: recuperação em duas fases}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \eyebrow{1. análise topológica}
+      \begin{tightitemize}
+        \item agrupa FFs por clock/enable/reset;
+        \item SCCs e feedback combinacional;
+        \item influência/dependência entre FFs;
+        \item métrica de comportamento de controle.
+      \end{tightitemize}
+    \column{.48\linewidth}
+      \eyebrow{2. função booleana}
+      \begin{tightitemize}
+        \item começa em $s_0$;
+        \item avalia $\delta$ para entradas possíveis;
+        \item BFS dos estados alcançáveis;
+        \item BDDs representam as funções.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.35cm}
+  \callout{Complexidade declarada: $O(|S|\cdot 2^i)$ para $i$ entradas; o paper ainda separa séries de contador da memória de controle.}
+  \source{Fyrbiak et al., “On the Difficulty of FSM-based Hardware Obfuscation”, TCHES 2018(3)}{https://doi.org/10.13154/tches.v2018.i3.293-330}
+\end{frame}
+
+\begin{frame}{Paper, engine atual e nosso script: responsabilidades diferentes}
+  \small
+  \begin{tabular}{>{\color{rootMuted}}p{2.1cm}>{\color{signal}}p{3.3cm}>{\color{amber}}p{3.3cm}>{\color{acid}}p{3.3cm}}
+    \toprule
+      & paper 2018 & \texttt{solve\_fsm} atual & nosso script \\
+    \midrule
+    candidato & topologia + métricas & recebe FFs e cone & seleciona banco por CARRY4 \\
+    sucessores & BDD / entradas & SMT enumera estados distintos & chama backend SMT \\
+    labels & função de transição & fórmula booleana completa & cortes + SymPy \\
+    validação & avaliação experimental & transições geradas & grafo full = grafo cortado \\
+    \bottomrule
+  \end{tabular}
+  \vspace{.3cm}
+  \threatbox{Não atribuímos ao plugin uma descoberta que está no script: o HAL resolve a FSM fornecida; nossa heurística escolhe e abstrai o cone.}
+\end{frame}
+
+\begin{frame}{Como o write-up original recuperava a FSM}
+  \oldtag
+  \begin{tightitemize}
+    \item renomeou manualmente dezenas de nets intermediárias;
+    \item reescreveu LUTs como expressões booleanas;
+    \item substituiu cada estado nas equações de próximo estado;
+    \item desenhou manualmente 15 arestas no Graphviz.
+  \end{tightitemize}
+  \vspace{.4cm}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}\threatbox{O reset $2\rightarrow0$ foi omitido.}
+    \column{.48\linewidth}\threatbox{Labels dependiam da interpretação humana.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Nova abordagem: resolver, abstrair, resolver e comparar}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.52cm]
+    \node[draw=signal,fill=rootPanel,minimum width=2.2cm] (full) {cone completo};
+    \node[draw=amber,fill=rootPanel,minimum width=2.2cm,right=of full] (raw) {FSM raw};
+    \node[draw=acid,fill=rootPanel,minimum width=2.2cm,right=of raw] (cut) {cortar comparadores};
+    \node[draw=signal,fill=rootPanel,minimum width=2.2cm,right=of cut] (abs) {FSM abstrata};
+    \draw[->,rootMuted,thick] (full)--(raw)--(cut)--(abs);
+    \uncover<2->{\node[text=amber,font=\scriptsize,below=.18cm of raw]{95 gates};}
+    \uncover<3->{\node[text=acid,font=\scriptsize,below=.18cm of cut]{3 saídas viram variáveis};}
+    \uncover<4->{\node[text=signal,font=\scriptsize,below=.18cm of abs]{11 gates};}
+    \uncover<5->{\draw[<->,threat,very thick] (raw.north) to[bend left=35] node[above,font=\scriptsize]{mesmas arestas}(abs.north);}
+  \end{tikzpicture}
+  \vspace{.65cm}
+  \callout{A abstração só é aceita se preservar exatamente $(origem,destino)$ para todas as transições.}
+\end{frame}
+
+\begin{frame}[fragile]{Código: a abstração tem uma obrigação de prova}
+  \begin{lstlisting}[style=python]
+full_logic = bank_cone(netlist, state_register)
+raw_graph = solve(netlist, state_register, full_logic)
+
+cut_nets = comparator_outputs(full_logic)
+removed_logic = set()
+for net in cut_nets:
+    removed_logic.update(combinational_cone(netlist, [net]))
+
+abstract_logic = full_logic - removed_logic
+graph = solve(netlist, state_register, abstract_logic)
+if edges(graph) != edges(raw_graph):
+    raise RuntimeError("cortes alteraram a topologia")
+  \end{lstlisting}
+  \callout{Cortamos ancestrais das comparações, não a lógica que combina \codeword{pc\_equal} com \codeword{pc\_valid}.}
+\end{frame}
+
+\begin{frame}{Como o engine SMT evita enumerar todas as entradas}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.48cm]
+    \node[draw=acid,fill=rootPanel,minimum width=2.2cm] (s) {fixar estado $s$};
+    \node[draw=signal,fill=rootPanel,minimum width=2.2cm,right=of s] (sat) {SAT: obter $s'$};
+    \node[draw=amber,fill=rootPanel,minimum width=2.5cm,right=of sat] (block) {bloquear esse $s'$};
+    \node[draw=threat,fill=rootPanel,minimum width=2.0cm,right=of block] (unsat) {UNSAT};
+    \draw[->,rootMuted,thick] (s)--(sat)--(block);
+    \draw[->,rootMuted,thick] (block) to[bend left=32] node[above,font=\scriptsize]{nova consulta}(sat);
+    \draw[->,rootMuted,thick] (block)--(unsat);
+    \uncover<2->{\draw[signal,very thick] (sat.south west) rectangle (sat.north east);}
+    \uncover<3->{\draw[amber,very thick] (block.south west) rectangle (block.north east);}
+    \uncover<4->{\draw[threat,very thick] (unsat.south west) rectangle (unsat.north east);}
+  \end{tikzpicture}
+  \vspace{.55cm}
+  \callout{O código do HAL adiciona $\neg(next\_state=s')$ após cada modelo. Assim enumera sucessores distintos, não $2^i$ combinações de entrada.}
+\end{frame}
+
+\begin{frame}[fragile]{Código: labels legíveis vêm de equivalências detectadas}
+  \begin{lstlisting}[style=python]
+count_symbols = [Symbol(f"counter_bit_{b}")
+                 for b in range(len(count_register))]
+patterns = [
+    ({counter_event, *[~s for s in count_symbols]},
+     Symbol("counter_event_and_zero")),
+    ({pc_equal, pc_valid},
+     Symbol("pc_valid_and_equal")),
+]
+
+labels[edge] = simplify_logic(
+    introduce_macros(expression), force=True)
+  \end{lstlisting}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}\callout{Bits do contador são descobertos nas condições.}
+    \column{.48\linewidth}\callout{A macro substitui fatores equivalentes; não é um label salvo.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{FSM recuperada: construir o caminho do trigger}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=1.35cm]
+    \node[circle,draw=acid,fill=rootPanel,minimum size=.9cm] (s0) {0};
+    \node[circle,draw=rootLine,fill=rootPanel,minimum size=.9cm,right=of s0] (s1) {1};
+    \node[circle,draw=rootLine,fill=rootPanel,minimum size=.9cm,right=of s1] (s2) {2};
+    \node[circle,draw=rootLine,fill=rootPanel,minimum size=.9cm,right=of s2] (s3) {3};
+    \node[circle,draw=rootLine,fill=rootPanel,minimum size=.9cm,below=1.15cm of s2] (s4) {4};
+    \draw[->,rootMuted] (s0) edge[loop above] node{\tiny $\neg A$}(s0);
+    \draw[->,rootMuted] (s0)--node[above]{\tiny $A$}(s1);
+    \draw[->,rootMuted] (s1)--node[above]{\tiny $B$}(s2);
+    \draw[->,rootMuted] (s2)--node[above]{\tiny $\neg B$}(s3);
+    \draw[->,rootMuted] (s3) edge[loop above] node{\tiny count}(s3);
+    \draw[->,rootMuted] (s3) to[bend left=18] node[right]{\tiny pc hit}(s4);
+    \draw[->,rootMuted] (s4) to[bend left=18] node[left]{\tiny branch}(s0);
+    \uncover<2->{\draw[->,acid,very thick] (s0)--(s1);\draw[acid,very thick](s1)circle[radius=.48cm];}
+    \uncover<3->{\draw[->,signal,very thick] (s1)--(s2);\draw[signal,very thick](s2)circle[radius=.48cm];}
+    \uncover<4->{\draw[->,amber,very thick] (s2)--(s3);\draw[amber,very thick](s3)circle[radius=.48cm];}
+    \uncover<5->{\draw[->,threat,very thick] (s3) to[bend left=18] (s4);\draw[threat,very thick](s4)circle[radius=.48cm];}
+  \end{tikzpicture}
+  \vspace{.35cm}
+  \muted{O grafo completo possui 5 estados e 16 arestas; aqui destacamos o caminho operacional.}
+\end{frame}
+
+\begin{frame}[fragile]{Demonstração 4 — recuperar FSM e labels}
+  \vspace{1.2cm}
+  \begin{lstlisting}[style=terminal]
+$ ./run.sh scripts/03_fsm.py
+  \end{lstlisting}
+  \demohint
+\end{frame}
+
+\section{Controle de fluxo}
+
+\begin{frame}{Do datapath ao controle: suporte revela papéis}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.5cm]
+    \node[draw=signal,fill=rootPanel,minimum width=2.3cm] (bus) {word[63:0]};
+    \node[draw=acid,fill=rootPanel,minimum width=2.1cm,right=of bus,yshift=.8cm] (count) {banco 5b};
+    \node[draw=acid,fill=rootPanel,minimum width=2.1cm,right=of bus,yshift=-.8cm] (pc) {banco 64b};
+    \node[draw=threat,fill=rootPanel,minimum width=2.4cm,right=2.0cm of bus] (orig) {lógica original};
+    \draw[->,rootMuted,thick] (bus)--(count);
+    \draw[->,rootMuted,thick] (bus)--(pc);
+    \draw[->,rootMuted,thick] (pc)--(orig);
+    \uncover<2->{\draw[->,acid,very thick] (bus)--(count);\node[text=acid,font=\scriptsize,above=.12cm of count]{5 índices};}
+    \uncover<3->{\draw[->,signal,very thick] (bus)--(pc);\node[text=signal,font=\scriptsize,below=.12cm of pc]{35 índices + extensão};}
+    \uncover<4->{\draw[->,threat,very thick] (pc)--(orig);\node[text=threat,font=\scriptsize,above=.12cm of orig]{fanout de integração};}
+  \end{tikzpicture}
+  \vspace{.55cm}
+  \callout{O mesmo barramento indexado alimenta dois bancos: o suporte maior identifica PC; o menor, contador.}
+\end{frame}
+
+\begin{frame}{DANA e nossa heurística: mesma direção, escopos diferentes}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \eyebrow{DANA — Albartus et al.}
+      \begin{tightitemize}
+        \item análise universal de dataflow;
+        \item agrupa FFs e identifica unidades funcionais;
+        \item independe de nomes e bibliotecas específicas;
+        \item busca modelos de alto nível em netlists grandes.
+      \end{tightitemize}
+    \column{.48\linewidth}
+      \eyebrow{nosso algoritmo}
+      \begin{tightitemize}
+        \item parte do delta golden já reduzido;
+        \item usa famílias indexadas preservadas pela síntese;
+        \item mede suporte nos cones D;
+        \item resolve somente PC/contador deste artefato.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.35cm}
+  \threatbox{Não implementamos DANA: trocamos generalidade por um algoritmo curto e explicável, suficiente porque já temos golden e índices de barramento.}
+  \source{Albartus et al., “DANA — Universal Dataflow Analysis…”, TCHES 2020(4)}{https://doi.org/10.13154/tches.v2020.i4.309-336}
+\end{frame}
+
+\begin{frame}{Como o write-up original recuperava \texttt{trig\_pc}}
+  \oldtag
+  \begin{tightitemize}
+    \item já conhecia registradores \codeword{trig\_jalr\_count} e \codeword{trig\_pc};
+    \item seguiu grupos específicos de LUTs e CARRY4;
+    \item escreveu \texttt{trig\_pc.py} para imprimir pares de índices;
+    \item transcreveu a fórmula de concatenação para \texttt{solver.py}.
+  \end{tightitemize}
+  \vspace{.4cm}
+  \threatbox{Limites: dizia “4-bit” para um banco de 5 bits e carregava a fórmula final para o exploit sem uma interface gerada.}
+\end{frame}
+
+\begin{frame}[fragile]{Mapa recuperado: cada byte oferece cinco bits úteis}
+  \centering
+  \begin{tikzpicture}[x=.72cm,y=.62cm]
+    \foreach \b in {0,...,7}{
+      \draw[fill=rootPanel,draw=rootLine] (1.05*\b,0) rectangle +(1,1);
+      \node[font=\scriptsize] at (1.05*\b+.5,.5) {byte \b};
+    }
+    \foreach \b in {1,...,7}{
+      \uncover<2->{\draw[fill=acid,opacity=.45,draw=acid] (1.05*\b,.0) rectangle +(0.62,1);}
+    }
+    \uncover<3->{\draw[threat,very thick] (1.05*6+.48,-.08) rectangle +(0.15,1.16);\node[text=threat,font=\scriptsize,above] at (6.78,1.15){word[52]};}
+    \node[text=rootMuted,font=\scriptsize] at (4.15,-.5){bits baixos: offset; byte 0: contador};
+  \end{tikzpicture}
+  \vspace{.5cm}
+  \begin{lstlisting}[style=terminal,basicstyle=\ttfamily\fontsize{7.7}{9}\selectfont\color{rootPaper}]
+pc[1:5] <- word[8:12]   ...   pc[31:35] <- word[56:60]
+pc[63:36] depende de word[52]
+  \end{lstlisting}
+\end{frame}
+
+\begin{frame}[fragile]{Código: descobrir barramento e papéis dos bancos}
+  \begin{lstlisting}[style=python]
+for name, support in bank_supports.items():
+    for stem, bits in support.items():
+        stem_users.setdefault(stem, []).append((name, len(bits)))
+shared_stems = {s: users for s, users in stem_users.items()
+                if len(users) >= 2}
+data_stem = max(shared_stems,
+    key=lambda s: sum(size for _, size in shared_stems[s]))
+
+data_banks = sorted((len(bank_supports[name][data_stem]), name, bank)
+                    for name, bank in banks if bank != state_register)
+_, pc_name, pc_register = data_banks[0]
+_, count_name, count_register = data_banks[1]
+  \end{lstlisting}
+  \callout{\codeword{stem} é o nome sem índice; índices e cobertura, não palavras “pc” ou “count”, determinam os papéis.}
+\end{frame}
+
+\begin{frame}[fragile]{Código: localizar a modificação que volta ao design}
+  \begin{columns}[T,onlytextwidth]
+    \column{.62\linewidth}
+      \begin{lstlisting}[style=python]
+for gate in netlist.get_gates():
+    direct_sources = {
+        e.gate for net in gate.get_fan_in_nets()
+        for e in net.get_sources()
+    }
+    if state_set <= direct_sources:
+        integration_fanout = sum(
+            e.gate not in new_sequential_set
+            for net in gate.get_fan_out_nets()
+            for e in net.get_destinations())
+        if integration_fanout:
+            candidates.append((integration_fanout, gate))
+branch_gate = max(candidates)[1]
+      \end{lstlisting}
+    \column{.34\linewidth}
+      \eyebrow{critério}
+      \begin{tightitemize}
+        \item recebe os três bits de estado;
+        \item não termina nos bancos novos;
+        \item maior fanout de integração;
+        \item resultado: LUT5, fanout 34.
+      \end{tightitemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Demonstração 5 — mapear contador, PC e payload hardware}
+  \vspace{1.2cm}
+  \begin{lstlisting}[style=terminal]
+$ ./run.sh scripts/04_control_flow.py
+  \end{lstlisting}
+  \demohint
+\end{frame}
+
+\section{ELF e payload}
+
+\begin{frame}{O exploit é uma composição hardware/software}
+  \centering
+  \resizebox{.96\linewidth}{!}{%
+  \begin{tikzpicture}[>=Stealth,node distance=.4cm,every node/.style={align=center}]
+    \node[draw=acid,fill=rootPanel,minimum width=2cm] (pass) {senha\\trigger};
+    \node[draw=signal,fill=rootPanel,minimum width=2cm,right=of pass] (copy) {retorno de\\memcpy};
+    \node[draw=amber,fill=rootPanel,minimum width=2cm,right=of copy] (ret) {retorno\\estável};
+    \node[draw=underground,fill=rootPanel,minimum width=2cm,right=of ret] (cmp) {constant-time\\memcmp};
+    \node[draw=threat,fill=rootPanel,minimum width=2cm,right=of cmp] (branch) {branch\\invertido};
+    \draw[->,rootMuted,thick] (pass)--(copy)--(ret)--(cmp)--(branch);
+    \uncover<2->{\draw[->,acid,very thick](pass)--(copy);}
+    \uncover<3->{\draw[->,signal,very thick](copy)--(ret);}
+    \uncover<4->{\draw[->,amber,very thick](ret)--(cmp);}
+    \uncover<5->{\draw[->,threat,very thick](cmp)--(branch);}
+  \end{tikzpicture}}
+  \vspace{.55cm}
+  \callout{HAL fornece a codificação do comando; \texttt{objdump} fornece os pontos de software a ligar.}
+\end{frame}
+
+\begin{frame}{Como o write-up original construía o payload}
+  \oldtag
+  \begin{tightitemize}
+    \item estudou o fonte do Dropbear e seu disassembly;
+    \item escolheu manualmente \codeword{0x143bc} e \codeword{0x1f7d0};
+    \item calculou \codeword{46100} e escolheu contador 2;
+    \item \texttt{solver.py} codificou uma fórmula já conhecida e abriu SSH.
+  \end{tightitemize}
+  \vspace{.4cm}
+  \threatbox{O raciocínio do exploit era válido, mas endereços e layout do comando eram entradas silenciosas do script.}
+\end{frame}
+
+\begin{frame}[fragile]{Nova abordagem: assinaturas com relações de dados}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \eyebrow{retorno estável}
+      \begin{lstlisting}[style=terminal,basicstyle=\ttfamily\fontsize{7.4}{8.6}\selectfont\color{rootPaper}]
+jal   target
+addw  R,R,X
+sw    R,12(a0)
+ret
+      \end{lstlisting}
+      \muted{Mesmo registrador em \texttt{addw} e \texttt{sw}; candidato único.}
+    \column{.48\linewidth}
+      \eyebrow{comparador}
+      \begin{lstlisting}[style=terminal,basicstyle=\ttfamily\fontsize{7.4}{8.6}\selectfont\color{rootPaper}]
+mv    T,a0
+add   a2,a0,a2
+li    a0,0
+bne   T,a2,loop
+ret
+      \end{lstlisting}
+      \muted{Registradores amarram o prólogo ao loop constant-time.}
+  \end{columns}
+  \vspace{.25cm}
+  \callout{Não é um disassembler genérico: são assinaturas explícitas das duas operações que queremos conectar, sem endereços.}
+\end{frame}
+
+\begin{frame}[fragile]{Código: localizar janelas, não offsets}
+  \begin{lstlisting}[style=python]
+for window in windows(("jal", "addw", "sw", "ret")):
+    add_ops = window[1].operands
+    store_ops = window[2].operands
+    if store_ops[0] == add_ops[0] and store_ops[1] == "12(a0)":
+        copy_sites.append(window)
+
+for window in windows(("mv", "add", "li", "bne", "ret")):
+    if (window[0].src == "a0" and
+        window[1].operands == ["a2", "a0", "a2"] and
+        window[3].left == window[0].dst):
+        compare_sites.append(window)
+  \end{lstlisting}
+  \callout{Cada lista precisa conter exatamente um elemento; ambiguidade interrompe a análise.}
+\end{frame}
+
+\begin{frame}[fragile]{Código: codificar a palavra a partir do JSON}
+  \begin{lstlisting}[style=python]
+for target, source in count_mapping.items():
+    assign(source, (jalr_count >> target) & 1,
+           f"counter[{target}]")
+for target, source in pc_mapping.items():
+    assign(source, (desired_pc >> target) & 1,
+           f"pc[{target}]")
+assign(upper_source, sign, "pc sign extension")
+
+command_value = int.from_bytes(bytes([0x40] * byte_count), "little")
+for source, (value, reason) in assignments.items():
+    command_value &= ~(1 << source)
+    command_value |= value << source
+  \end{lstlisting}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}\callout{Conflitos entre campos são detectados.}
+    \column{.48\linewidth}\callout{O resultado precisa permanecer imprimível.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Resultado reproduzido offline}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \eyebrow{endereços descobertos}
+      \begin{tightitemize}
+        \item retorno: \codeword{0x143bc};
+        \item comparação: \codeword{0x1f7d0};
+        \item branch: \codeword{0x1f7dc};
+        \item offset: \codeword{0xb414}.
+      \end{tightitemize}
+    \column{.48\linewidth}
+      \eyebrow{payload derivado}
+      \begin{tightitemize}
+        \item JALR count: \codeword{2};
+        \item comando: \codeword{BJPV@@@@};
+        \item trigger vem da simulação;
+        \item resultado em \codeword{results/payload.bin}.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.45cm}
+  \threatbox{\centering\texttt{CTF-BR\{G1.d\%fXN\}BJPV@@@@}}
+\end{frame}
+
+\begin{frame}[fragile]{Demonstração 6 — gerar o payload final}
+  \vspace{1.2cm}
+  \begin{lstlisting}[style=terminal]
+$ ./run.sh scripts/05_payload.py
+  \end{lstlisting}
+  \demohint
+\end{frame}
+
+\section{Fechamento}
+
+\begin{frame}{Da suspeita à exploração: cadeia completa}
+  \centering
+  \resizebox{.97\linewidth}{!}{%
+  \begin{tikzpicture}[>=Stealth,node distance=.38cm,every node/.style={align=center}]
+    \node[draw=acid,fill=rootPanel,minimum width=1.8cm] (a) {golden\\delta};
+    \node[draw=signal,fill=rootPanel,minimum width=1.8cm,right=of a] (b) {comparadores};
+    \node[draw=signal,fill=rootPanel,minimum width=1.8cm,right=of b] (c) {slice\\simulado};
+    \node[draw=amber,fill=rootPanel,minimum width=1.8cm,right=of c] (d) {FSM\\SMT};
+    \node[draw=underground,fill=rootPanel,minimum width=1.8cm,right=of d] (e) {PC +\\contador};
+    \node[draw=threat,fill=rootPanel,minimum width=1.8cm,right=of e] (f) {payload};
+    \draw[->,rootMuted,thick] (a)--(b)--(c)--(d)--(e)--(f);
+    \uncover<2->{\node[draw=acid,fit=(a)(b)(c),inner sep=6pt,label=below:{\color{acid}\scriptsize trigger}]{};}
+    \uncover<3->{\node[draw=threat,fit=(d)(e)(f),inner sep=6pt,label=below:{\color{threat}\scriptsize payload}]{};}
+  \end{tikzpicture}}
+  \vspace{.6cm}
+  \callout{A resolução é agnóstica onde importa: não pressupõe LFSR, labels da FSM, larguras dos bancos, INITs ou endereços finais.}
+\end{frame}
+
+\begin{frame}{O que esta metodologia ainda não promete}
+  \begin{columns}[T,onlytextwidth]
+    \column{.48\linewidth}
+      \eyebrow{dependências reais}
+      \begin{tightitemize}
+        \item golden suficientemente comparável;
+        \item hierarquia/índices preservados pela síntese;
+        \item modelos corretos da gate library;
+        \item padrões de software conhecidos.
+      \end{tightitemize}
+    \column{.48\linewidth}
+      \eyebrow{falhas explícitas}
+      \begin{tightitemize}
+        \item seleção ambígua aborta;
+        \item corte que muda arestas aborta;
+        \item mapeamento conflitante aborta;
+        \item comando não imprimível aborta.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.45cm}
+  \threatbox{“Automático” significa que premissas e checagens estão no algoritmo — não que toda netlist arbitrária será resolvida.}
+\end{frame}
+
+\begin{frame}{Comparação final com a literatura}
+  \scriptsize
+  \begin{tabular}{>{\color{signal}}p{2.7cm}>{\color{rootPaper}}p{4.7cm}>{\color{acid}}p{4.7cm}}
+    \toprule
+    trabalho & contribuição & uso/adaptação nesta aula \\
+    \midrule
+    VeriTrust (DAC'13) & triggers redundantes após don't-cares; redução a D/PO & golden delta substitui tracer; sem a garantia geral do paper \\
+    HAL (ePrint'17) & framework comum para análise/manipulação de netlists & API, funções booleanas, subgrafo e plugins atuais \\
+    FSM RE (TCHES'18) & candidatos topológicos + BFS/BDD da transição & candidato heurístico + SMT atual + abstração validada \\
+    DANA (TCHES'20) & dataflow universal e unidades de alto nível & heurística menor baseada em suporte de barramentos do delta \\
+    \bottomrule
+  \end{tabular}
+  \vspace{.2cm}
+  \callout{Cada comparação explicita o que foi herdado, o que foi trocado e qual garantia deixou de valer.}
+\end{frame}
+
+\begin{frame}{Referências para continuar}
+  \footnotesize
+  \begin{thebibliography}{9}
+    \bibitem{veritrust} J. Zhang et al. \newblock \paper{VeriTrust: Verification for Hardware Trust}. \newblock DAC, 2013. \href{https://doi.org/10.1145/2463209.2488808}{doi:10.1145/2463209.2488808}.
+    \bibitem{hal} M. Fyrbiak et al. \newblock \paper{HAL — The Missing Piece of the Puzzle for Hardware Reverse Engineering, Trojan Detection and Insertion}. \newblock IACR ePrint 2017/783.
+    \bibitem{fsm} M. Fyrbiak et al. \newblock \paper{On the Difficulty of FSM-based Hardware Obfuscation}. \newblock TCHES 2018(3), pp. 293--330.
+    \bibitem{dana} N. Albartus et al. \newblock \paper{DANA — Universal Dataflow Analysis for Gate-Level Netlist Reverse Engineering}. \newblock TCHES 2020(4), pp. 309--336.
+    \bibitem{xilinx} AMD/Xilinx. \newblock \paper{7 Series FPGAs Configurable Logic Block User Guide, UG474}. \newblock carry logic and LUT architecture.
+  \end{thebibliography}
+\end{frame}
+
+\begin{frame}[plain]
+  \begin{tikzpicture}[remember picture,overlay]
+    \fill[rootBlack] (current page.south west) rectangle (current page.north east);
+    \node[anchor=west,text=rootPaper,font=\bfseries\fontsize{30}{34}\selectfont]
+      at ([xshift=.8cm,yshift=.3cm]current page.west) {Perguntas?};
+    \node[anchor=west,text=signal,font=\large]
+      at ([xshift=.82cm,yshift=-.8cm]current page.west)
+      {Os artefatos em \texttt{results/} são parte da resposta.};
+    \node[anchor=south east,text=threat,font=\bfseries\fontsize{54}{54}\selectfont,opacity=.18]
+      at ([xshift=-.65cm,yshift=.5cm]current page.south east) {Q\&A};
+  \end{tikzpicture}
+\end{frame}
+
+\end{document}
