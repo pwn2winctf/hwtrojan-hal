@@ -166,6 +166,7 @@ grep -Pzo '(?s)module RocketTile\n.*?endmodule' \
     \item referências por número de linha e nomes de síntese.
   \end{tightitemize}
   \threatbox{Limite: a representação usada na análise não preservava uma API de grafo nem garantia reprodutibilidade após ressíntese.}
+  \source{Pwn2Win CTF 2020 — Hardware Trojan: write-up e artefatos originais}{https://github.com/pwn2winctf/challenges-2020/tree/master/rev-pwn-hw-Hardware-Trojan}
 \end{frame}
 
 \begin{frame}{Hoje: pré-processar somente incompatibilidades observadas}
@@ -252,8 +253,8 @@ $ ./prepare.sh
     \draw[step=1,rootLine] (0,0) grid (4,4);
     \foreach \x in {0,...,3}\foreach \y in {0,...,3}{\node at (\x+.5,\y+.5) {\scriptsize $f$};}
     \uncover<2->{\fill[threat,opacity=.55] (2,2) rectangle (4,3);\node[text=rootPaper,font=\scriptsize,align=center] at (3,2.5){não\\ativado};}
-    \uncover<3->{\draw[acid,very thick] (2,2) rectangle (4,3);\node[text=acid,font=\scriptsize] at (5.3,2.5){don't-care};}
-    \uncover<4->{\node[draw=signal,fill=rootPanel,text width=4cm,align=center] at (8,2){simplificar $f$\\entrada de trigger desaparece};}
+    \uncover<3->{\draw[acid,very thick] (2,2) rectangle (4,3);\node[text=acid,font=\scriptsize] at (3,-.45){don't-care};}
+    \uncover<4->{\node[draw=signal,fill=rootPanel,text width=4.2cm,align=center,font=\small] at (8,2){simplificar $f$\\entrada de trigger\\desaparece};}
   \end{tikzpicture}
   \source{Zhang et al., “VeriTrust: Verification for Hardware Trust”, DAC 2013}{https://doi.org/10.1145/2463209.2488808}
 \end{frame}

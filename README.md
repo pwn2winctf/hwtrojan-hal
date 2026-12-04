@@ -12,6 +12,9 @@ O deck contém teoria, comparação detalhada com o write-up de 2020, explicaç�
 dos algoritmos implementados, trechos comentados dos scripts, animações TikZ e
 slides de demonstração.
 
+Write-up e artefatos originais:
+[Pwn2Win CTF 2020 — Hardware Trojan](https://github.com/pwn2winctf/challenges-2020/tree/master/rev-pwn-hw-Hardware-Trojan).
+
 ## Construir os slides
 
 ```console
