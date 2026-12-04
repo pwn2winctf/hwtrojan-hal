@@ -417,6 +417,89 @@ $ ./run.sh scripts/01_inventory.py
   \uncover<3->{\centering\signaltext{A explicação foi inferida exaustivamente nas 64 linhas.}}
 \end{frame}
 
+\begin{frame}{CARRY4: o atalho de carry do FPGA}
+  \begin{columns}[T,onlytextwidth]
+    \column{.47\linewidth}
+      \eyebrow{um full adder por bit}
+      \[
+        \begin{aligned}
+          P_i &= A_i\oplus B_i, & G_i &= A_i\land B_i\\
+          S_i &= P_i\oplus C_i\\
+          C_{i+1} &= G_i\lor(P_i\land C_i)
+        \end{aligned}
+      \]
+    \column{.49\linewidth}
+      \eyebrow{uso típico}
+      \begin{tightitemize}
+        \item soma e subtração;
+        \item contadores e incrementadores;
+        \item comparações de magnitude.
+      \end{tightitemize}
+  \end{columns}
+  \vspace{.3cm}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.55cm]
+    \node[draw=signal,fill=rootPanel,minimum width=1.8cm] (a) {$A[3{:}0]$};
+    \node[draw=signal,fill=rootPanel,minimum width=1.8cm,below=.35cm of a] (b) {$B[3{:}0]$};
+    \node[draw=acid,fill=rootPanel,minimum width=2.6cm,right=of a,yshift=-.37cm] (lut) {LUTs: $P,G$};
+    \node[draw=amber,fill=rootPanel,minimum width=2.8cm,right=of lut] (carry) {CARRY4};
+    \node[draw=signal,fill=rootPanel,minimum width=1.8cm,right=of carry] (sum) {$S[3{:}0]$};
+    \draw[->,rootMuted,thick] (a)--(lut);
+    \draw[->,rootMuted,thick] (b)--(lut);
+    \draw[->,rootMuted,thick] (lut)--node[above,font=\scriptsize]{$P,G$}(carry);
+    \draw[->,rootMuted,thick] (carry)--(sum);
+    \uncover<2->{\draw[->,acid,very thick] (a)--(lut);\draw[->,acid,very thick] (b)--(lut);}
+    \uncover<3->{\draw[->,amber,very thick] (lut)--(carry);\draw[->,signal,very thick] (carry)--(sum);}
+  \end{tikzpicture}
+  \vspace{.35cm}
+  \callout{O CARRY4 agrupa quatro etapas de carry em uma rota física dedicada; as LUTs calculam os sinais locais.}
+\end{frame}
+
+\begin{frame}{Por que o CARRY4 encurta o caminho crítico?}
+  \centering
+  \begin{tikzpicture}[>=Stealth]
+    \node[anchor=east,text=rootMuted,font=\scriptsize] at (1.25,2.4) {LUT + rota geral};
+    \node[text=rootMuted,font=\scriptsize] (cin) at (1.65,1.65) {$C_{\mathrm{in}}$};
+    \node[draw=rootLine,fill=rootPanel,minimum width=1.15cm] (fa0) at (3.0,1.65) {FA$_0$};
+    \node[draw=rootLine,fill=rootPanel,minimum width=1.15cm] (fa1) at (4.7,1.65) {FA$_1$};
+    \node[draw=rootLine,fill=rootPanel,minimum width=1.15cm] (fa2) at (6.4,1.65) {FA$_2$};
+    \node[draw=rootLine,fill=rootPanel,minimum width=1.15cm] (fa3) at (8.1,1.65) {FA$_3$};
+    \node[text=rootMuted,font=\scriptsize] (cout) at (9.45,1.65) {$C_{\mathrm{out}}$};
+    \draw[->,rootMuted] (cin)--(fa0);
+    \draw[->,rootMuted] (fa0)--(fa1);
+    \draw[->,rootMuted] (fa1)--(fa2);
+    \draw[->,rootMuted] (fa2)--(fa3);
+    \draw[->,rootMuted] (fa3)--(cout);
+    \uncover<2->{\draw[->,threat,very thick] (cin)--(fa0);}
+    \uncover<3->{\draw[->,threat,very thick] (fa0)--(fa1);}
+    \uncover<4->{\draw[->,threat,very thick] (fa1)--(fa2);}
+    \uncover<5->{\draw[->,threat,very thick] (fa2)--(fa3);\draw[->,threat,very thick] (fa3)--(cout);}
+    \node[draw=threat,fill=rootPanel,text width=3.1cm,align=center,font=\scriptsize] at (11.5,1.65)
+      {$t_{\mathrm{LUT\ ripple}}\approx4(t_{\mathrm{LUT}}+t_{\mathrm{route}})$};
+
+    \node[anchor=east,text=rootMuted,font=\scriptsize] at (1.25,-.1) {rota dedicada};
+    \node[text=rootMuted,font=\scriptsize] (dcin) at (1.65,-.85) {$C_{\mathrm{in}}$};
+    \node[draw=amber,fill=rootPanel,minimum width=1.15cm] (cy0) at (3.0,-.85) {CY$_0$};
+    \node[draw=amber,fill=rootPanel,minimum width=1.15cm] (cy1) at (4.7,-.85) {CY$_1$};
+    \node[draw=amber,fill=rootPanel,minimum width=1.15cm] (cy2) at (6.4,-.85) {CY$_2$};
+    \node[draw=amber,fill=rootPanel,minimum width=1.15cm] (cy3) at (8.1,-.85) {CY$_3$};
+    \node[text=rootMuted,font=\scriptsize] (dcout) at (9.45,-.85) {$C_{\mathrm{out}}$};
+    \draw[->,rootMuted] (dcin)--(cy0);
+    \draw[->,rootMuted] (cy0)--(cy1);
+    \draw[->,rootMuted] (cy1)--(cy2);
+    \draw[->,rootMuted] (cy2)--(cy3);
+    \draw[->,rootMuted] (cy3)--(dcout);
+    \uncover<6->{\draw[->,acid,very thick] (dcin)--(cy0)--(cy1)--(cy2)--(cy3)--(dcout);}
+    \node[draw=acid,fill=rootPanel,text width=3.1cm,align=center,font=\scriptsize] at (11.5,-.85)
+      {$t_{\mathrm{CARRY4}}\approx t_{\mathrm{LUT}}+4t_{\mathrm{carry}}$\\$t_{\mathrm{carry}}\ll t_{\mathrm{route}}$};
+  \end{tikzpicture}
+  \vspace{.25cm}
+  \only<1>{\callout{A dependência de carry continua serial: cada bit espera o anterior.}}
+  \only<2-5>{\threatbox{Com full adders em LUTs, cada etapa cruza uma LUT e o roteamento geral do FPGA.}}
+  \only<6>{\callout{O CARRY4 não muda $O(n)$; reduz fortemente o atraso de cada etapa com multiplexadores e fios dedicados.}}
+  \source{AMD/Xilinx, 7 Series FPGAs Configurable Logic Block User Guide, UG474}{https://docs.amd.com/v/u/en-US/ug474_7Series_CLB}
+\end{frame}
+
 \begin{frame}{CARRY4: quando o carry vira um AND em cascata}
   \centering
   \begin{tikzpicture}[>=Stealth,node distance=.45cm]
