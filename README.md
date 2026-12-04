@@ -32,7 +32,7 @@ O tema em `slides/theme.tex` replica o estilo visual clean das aulas em
 ├── run.sh
 ├── scripts/
 │   ├── preprocess.py
-│   ├── hal_common.py
+│   ├── netlist.py          # fachada pythonica para os bindings do HAL
 │   ├── 01_inventory.py
 │   ├── 02_trigger.py
 │   ├── 03_fsm.py
@@ -88,6 +88,16 @@ $ ./run.sh scripts/04_control_flow.py
 $ ./run.sh scripts/05_payload.py
 ```
 
+As etapas são ordenadas. Cada uma consome o JSON produzido pela anterior:
+
+```text
+inventory.json → trigger_analysis.json → fsm_analysis.json
+               → control_mapping.json → payload_analysis.json
+```
+
+Assim, somente `01_inventory.py` compara as duas netlists; as etapas seguintes
+resolvem no HAL os IDs já persistidos em `results/`.
+
 ## Entradas explícitas
 
 Os scripts não contêm o `INIT` comparador, tamanhos dos bancos, número de
@@ -95,7 +105,7 @@ estados, labels de arestas, endereços, offset, trigger ou comando esperados.
 
 As políticas externas são:
 
-- `TRIGGER_PREFIX`, padrão `CTF-BR{`, para encerrar a simulação;
+- `TRIGGER_PREFIX`, padrão `CTF-BR{`, para validar o estado estável simulado;
 - `MAX_SIM_CYCLES`, padrão 20 milhões, como limite de recurso;
 - padrões de instruções das duas operações de software procuradas no ELF;
 - `0x40` (`@`) como preenchimento imprimível dos bits livres do comando.
@@ -108,14 +118,19 @@ falha explícita.
 Depois de `./run.sh`:
 
 ```text
+results/inventory.json
+results/trigger_analysis.json
 results/sequential_slice.v
 results/sequential_slice_tb.sv
 results/trigger.txt
+results/fsm_analysis.json
 results/fsm.txt
 results/fsm.dot
 results/fsm_class.dot
 results/fsm_class.svg
 results/control_mapping.json
+results/control_flow.txt
+results/payload_analysis.json
 results/payload.bin
 ```
 
@@ -124,7 +139,7 @@ Resultados de referência:
 | Resultado | Valor |
 |---|---|
 | Banco sequencial | 128 bits |
-| Simulação | 14.233.878 ciclos |
+| Simulação | 14.233.879 ciclos |
 | Trigger | `CTF-BR{G1.d%fXN}` |
 | FSM | 5 estados, 16 transições |
 | Contador | 5 bits; payload usa 2 |

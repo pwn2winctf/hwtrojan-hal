@@ -10,7 +10,7 @@ run() {
     local output status
     output=$(mktemp)
     status=0
-    hal --no-log --python-script "$1" >"$output" 2>&1 || status=$?
+    HAL_STAGE="$1" hal --no-log --python-script scripts/hal_runner.py >"$output" 2>&1 || status=$?
     printf '\n===== %s =====\n' "$1"
     grep -vE '\] \[(info|warning)\]' "$output" || true
     if ((status != 0)) || grep -q '^Traceback (most recent call last):' "$output"; then

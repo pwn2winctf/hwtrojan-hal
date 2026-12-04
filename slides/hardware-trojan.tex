@@ -330,32 +330,70 @@ $ ./prepare.sh
   \callout{Resultado: bancos novos de 128, 64, 5 e 3 bits antes de interpretar qualquer identificador.}
 \end{frame}
 
+\begin{frame}[fragile]{Uma fachada fina torna a API do HAL pythonica}
+  \begin{columns}[T,onlytextwidth]
+    \column{.47\linewidth}
+      \eyebrow{binding gerado}
+      \begin{lstlisting}[style=python]
+net = gate.get_fan_in_net("CE")
+sources = {
+    endpoint.gate
+    for endpoint in net.get_sources()
+}
+      \end{lstlisting}
+    \column{.47\linewidth}
+      \eyebrow{\texttt{scripts/netlist.py}}
+      \begin{lstlisting}[style=python]
+net = input_net(gate, "CE")
+sources = set(source_gates(net))
+      \end{lstlisting}
+  \end{columns}
+  \vspace{.35cm}
+  \callout{A fachada só traduz navegação, propriedades e I/O; os algoritmos continuam explícitos nos scripts da aula.}
+\end{frame}
+
 \begin{frame}[fragile]{Código: delta e fronteiras são consultas de grafo}
   \begin{columns}[T,onlytextwidth]
     \column{.62\linewidth}
       \begin{lstlisting}[style=python]
-clean = load_project("clean")
-trojan = load_project("trojan")
+clean = load_design("clean", restore_luts=False)
+trojan = load_design("trojan", restore_luts=False)
 delta = added_gates(clean, trojan)
-state_delta = [g for g in delta
-    if g.type.has_property(sequential)]
+state_delta = [gate for gate in delta
+               if is_sequential(gate)]
 banks = indexed_banks(state_delta)
 
 for gate in delta:
-    for net in gate.get_fan_out_nets():
-        if any(e.gate not in delta
-               for e in net.get_destinations()):
+    for net in fan_out_nets(gate):
+        if any(target not in delta
+               for target in destination_gates(net)):
             outputs[net] += 1
       \end{lstlisting}
     \column{.34\linewidth}
       \eyebrow{leitura detalhada}
       \begin{tightitemize}
-        \item \codeword{added\_gates}: correspondência, não substring;
-        \item propriedade do tipo identifica FF;
-        \item endpoint fora do conjunto define saída de fronteira.
+        \item nomes dizem intenção, não detalhes do binding;
+        \item iteradores retornam gates, não endpoints;
+        \item toda chamada \codeword{get\_*} fica na fachada.
       \end{tightitemize}
   \end{columns}
 \end{frame}
+
+\begin{frame}{Etapas trocam artefatos, não repetem descobertas}
+  \centering
+  \resizebox{.98\linewidth}{!}{%
+  \begin{tikzpicture}[>=Stealth,node distance=.42cm,every node/.style={align=center}]
+    \node[draw=acid,fill=rootPanel,minimum width=2.5cm] (inv) {\texttt{inventory.json}\\{\scriptsize bancos + delta}};
+    \node[draw=signal,fill=rootPanel,minimum width=2.8cm,right=of inv] (trig) {\texttt{trigger\_analysis.json}\\{\scriptsize cadeias + slice}};
+    \node[draw=amber,fill=rootPanel,minimum width=2.6cm,right=of trig] (fsm) {\texttt{fsm\_analysis.json}\\{\scriptsize papéis + transições}};
+    \node[draw=underground,fill=rootPanel,minimum width=2.7cm,right=of fsm] (ctrl) {\texttt{control\_mapping.json}\\{\scriptsize bits + branch}};
+    \node[draw=threat,fill=rootPanel,minimum width=2.7cm,right=of ctrl] (pay) {\texttt{payload\_analysis.json}\\{\scriptsize endereços + comando}};
+    \draw[->,rootMuted,thick] (inv)--(trig)--(fsm)--(ctrl)--(pay);
+  \end{tikzpicture}}
+  \vspace{.65cm}
+  \callout{Cada script recarrega apenas a netlist necessária e resolve IDs persistidos pela etapa anterior.}
+\end{frame}
+
 
 \begin{frame}{Resultado da localização}
   \begin{columns}[T,onlytextwidth]
@@ -549,15 +587,20 @@ $ ./run.sh scripts/01_inventory.py
   \begin{columns}[T,onlytextwidth]
     \column{.64\linewidth}
       \begin{lstlisting}[style=python]
-carry_gates = {g for g in fsm_logic
-               if g.type.name == "CARRY4"}
-children = {g: [] for g in carry_gates}
+carry_gates = {gate for gate in fsm_logic
+               if gate.type.name == "CARRY4"}
+children = {gate: [] for gate in carry_gates}
 for gate in carry_gates:
-    ci = gate.get_fan_in_net("CI")
-    parent = next((e.gate for e in ci.get_sources()
-                   if e.gate in carry_gates), None)
-    (roots if parent is None
-           else children[parent]).append(gate)
+    carry_in = input_net(gate, "CI")
+    parent = next(
+        (source for source in source_gates(carry_in)
+         if source in carry_gates),
+        None,
+    )
+    if parent is None:
+        roots.append(gate)
+    else:
+        children[parent].append(gate)
 
 for root in roots:
     chain = [root]
@@ -653,19 +696,21 @@ $ ./run.sh scripts/02_trigger.py
 
 \begin{frame}[fragile]{Código: selecionar a fronteira do subgrafo}
   \begin{lstlisting}[style=python]
-starts = [data_input(gate) for gate in state]
-for gate in state:
-    enable = gate.get_fan_in_net("CE")
-    if enable is not None:
-        starts.append(enable)
-logic = combinational_cone(netlist, starts)
+starts = [data_net(gate) for gate in state]
+starts.extend(
+    enable for gate in state
+    if (enable := input_net(gate, "CE")) is not None
+)
+logic = combinational_cone(design, starts)
 selected = set(state) | set(logic)
 
-boundary_inputs = set()
-for gate in selected:
-    for net in gate.get_fan_in_nets():
-        if not any(e.gate in selected for e in net.get_sources()):
-            boundary_inputs.add(net)
+boundary_inputs = {
+    net
+    for gate in selected
+    for net in fan_in_nets(gate)
+    if not any(source in selected
+               for source in source_gates(net))
+}
   \end{lstlisting}
   \callout{A fronteira é calculada por conectividade. Nesta fatia ela reduz a clock e reset.}
 \end{frame}
@@ -674,17 +719,15 @@ for gate in selected:
   \begin{columns}[T,onlytextwidth]
     \column{.63\linewidth}
       \begin{lstlisting}[style=python]
-partial = SubgraphNetlistDecorator(netlist).\
-    copy_subgraph_netlist(list(selected), False)
+partial = copy_subgraph(
+    design, selected, "sequential_slice")
 
 for bit, gate in enumerate(state):
-    q = partial.get_net_by_id(
-        gate.get_fan_out_net("Q").id)
-    q.set_name(f"state_{bit}")
-    partial.mark_global_output_net(q)
+    q = net_by_id(partial, output_net(gate, "Q").id)
+    expose_output(partial, q, f"state_{bit}")
 
-NetlistWriterManager.write(
-    partial, "results/sequential_slice.v")
+write_verilog(
+    partial, RESULTS / "sequential_slice.v")
       \end{lstlisting}
     \column{.33\linewidth}
       \eyebrow{semântica preservada}
@@ -701,7 +744,7 @@ NetlistWriterManager.write(
   \begin{columns}[T,onlytextwidth]
     \column{.31\linewidth}\metric{128}{flip-flops}{detectados estruturalmente}
     \column{.31\linewidth}\metric{18}{gates}{cone combinacional exportado}
-    \column{.31\linewidth}\metric{14.233.878}{ciclos}{até o prefixo público}
+    \column{.31\linewidth}\metric{14.233.879}{ciclos}{até o estado estável}
   \end{columns}
   \vspace{.65cm}
   \begin{lstlisting}[style=terminal,basicstyle=\ttfamily\fontsize{8.3}{10}\selectfont\color{rootPaper}]
@@ -821,17 +864,21 @@ $ ./run.sh scripts/02_trigger.py
 
 \begin{frame}[fragile]{Código: a abstração tem uma obrigação de prova}
   \begin{lstlisting}[style=python]
-full_logic = bank_cone(netlist, state_register)
-raw_graph = solve(netlist, state_register, full_logic)
+full_logic = bank_cone(design, state_register)
+raw_graph = solve_fsm_graph(
+    design, state_register, full_logic)
 
-cut_nets = comparator_outputs(full_logic)
-removed_logic = set()
-for net in cut_nets:
-    removed_logic.update(combinational_cone(netlist, [net]))
+cut_nets = [
+    net_by_id(design, chain["output_net_id"])
+    for chain in trigger["chains"]
+]
+removed = {gate for net in cut_nets
+           for gate in combinational_cone(design, [net])}
 
-abstract_logic = full_logic - removed_logic
-graph = solve(netlist, state_register, abstract_logic)
-if edges(graph) != edges(raw_graph):
+abstract_logic = full_logic - removed
+graph = solve_fsm_graph(
+    design, state_register, abstract_logic)
+if graph_edges(graph) != graph_edges(raw_graph):
     raise RuntimeError("cortes alteraram a topologia")
   \end{lstlisting}
   \callout{Cortamos ancestrais das comparações, não a lógica que combina \codeword{pc\_equal} com \codeword{pc\_valid}.}
@@ -855,23 +902,25 @@ if edges(graph) != edges(raw_graph):
   \callout{O código do HAL adiciona $\neg(next\_state=s')$ após cada modelo. Assim enumera sucessores distintos, não $2^i$ combinações de entrada.}
 \end{frame}
 
-\begin{frame}[fragile]{Código: labels legíveis vêm de equivalências detectadas}
+\begin{frame}[fragile]{Código: uma macro e seu complemento por De Morgan}
   \begin{lstlisting}[style=python]
-count_symbols = [Symbol(f"counter_bit_{b}")
-                 for b in range(len(count_register))]
-patterns = [
-    ({counter_event, *[~s for s in count_symbols]},
-     Symbol("counter_event_and_zero")),
-    ({pc_equal, pc_valid},
-     Symbol("pc_valid_and_equal")),
-]
+NAMED_PRODUCTS = (
+    (counter_zero_event,
+     (counter_event, *[sp.Not(bit) for bit in counter_bits])),
+    (pc_hit, (pc_equal, pc_valid)),
+)
 
-labels[edge] = simplify_logic(
-    introduce_macros(expression), force=True)
+for macro, product_factors in NAMED_PRODUCTS:
+    if isinstance(expression, sp.And):
+        required, replacement = set(product_factors), macro
+    else:
+        # NOT(a AND b) = NOT(a) OR NOT(b)
+        required = {sp.Not(factor) for factor in product_factors}
+        replacement = sp.Not(macro)
   \end{lstlisting}
   \begin{columns}[T,onlytextwidth]
-    \column{.48\linewidth}\callout{Bits do contador são descobertos nas condições.}
-    \column{.48\linewidth}\callout{A macro substitui fatores equivalentes; não é um label salvo.}
+    \column{.48\linewidth}\callout{O produto reconhece o evento positivo.}
+    \column{.48\linewidth}\callout{O padrão OR é seu complemento exato por De Morgan.}
   \end{columns}
 \end{frame}
 
@@ -983,38 +1032,39 @@ pc[63:36] depende de word[52]
   \end{lstlisting}
 \end{frame}
 
-\begin{frame}[fragile]{Código: descobrir barramento e papéis dos bancos}
+\begin{frame}[fragile]{Código: consumir papéis e descobrir o barramento}
   \begin{lstlisting}[style=python]
-for name, support in bank_supports.items():
-    for stem, bits in support.items():
-        stem_users.setdefault(stem, []).append((name, len(bits)))
-shared_stems = {s: users for s, users in stem_users.items()
-                if len(users) >= 2}
-data_stem = max(shared_stems,
-    key=lambda s: sum(size for _, size in shared_stems[s]))
+fsm = read_result("fsm_analysis.json")
+design = load_design("trojan")
+pc = resolve_bank(design, fsm["banks"]["pc"])
+counter = resolve_bank(design, fsm["banks"]["counter"])
 
-data_banks = sorted((len(bank_supports[name][data_stem]), name, bank)
-                    for name, bank in banks if bank != state_register)
-_, pc_name, pc_register = data_banks[0]
-_, count_name, count_register = data_banks[1]
+supports = {
+    "pc": bank_bus_support(design, pc),
+    "counter": bank_bus_support(design, counter),
+}
+shared = set(supports["pc"]) & set(supports["counter"])
+data_stem = max(shared, key=lambda stem:
+    len(supports["pc"][stem]) + len(supports["counter"][stem]))
   \end{lstlisting}
-  \callout{\codeword{stem} é o nome sem índice; índices e cobertura, não palavras “pc” ou “count”, determinam os papéis.}
+  \callout{A etapa 04 não redescobre os bancos: recebe seus IDs da FSM e só infere o barramento compartilhado.}
 \end{frame}
 
 \begin{frame}[fragile]{Código: localizar a modificação que volta ao design}
   \begin{columns}[T,onlytextwidth]
     \column{.62\linewidth}
       \begin{lstlisting}[style=python]
-for gate in netlist.get_gates():
+for gate in gates(design):
     direct_sources = {
-        e.gate for net in gate.get_fan_in_nets()
-        for e in net.get_sources()
+        source
+        for net in fan_in_nets(gate)
+        for source in source_gates(net)
     }
     if state_set <= direct_sources:
         integration_fanout = sum(
-            e.gate not in new_sequential_set
-            for net in gate.get_fan_out_nets()
-            for e in net.get_destinations())
+            target not in new_sequential_set
+            for net in fan_out_nets(gate)
+            for target in destination_gates(net))
         if integration_fanout:
             candidates.append((integration_fanout, gate))
 branch_gate = max(candidates)[1]
@@ -1030,6 +1080,37 @@ branch_gate = max(candidates)[1]
   \end{columns}
 \end{frame}
 
+\begin{frame}[fragile]{Da LUT5 bruta à regra legível do payload}
+  \begin{columns}[T,onlytextwidth]
+    \column{.57\linewidth}
+      \begin{lstlisting}[style=python]
+for state in reachable_states:
+    outputs = branch_outputs(
+        expression, symbols, state_pins, state,
+        enable_pin, condition_pin,
+    )
+    if outputs == (False, True):
+        behavior[state] = "pass"
+    elif outputs == (True, False):
+        behavior[state] = "invert"
+
+invert_when = sp.SOPform(
+    state_symbols, minterms, dont_cares)
+      \end{lstlisting}
+    \column{.39\linewidth}
+      \eyebrow{resultado}
+      \begin{tabular}{c c}
+        estado & ação\\\midrule
+        0,1,2,3 & preserva\\
+        4 & inverte
+      \end{tabular}
+      \vspace{.45cm}
+      \muted{Estados 5--7 entram como don't-cares porque a FSM provou que são inalcançáveis.}
+  \end{columns}
+  \vspace{.3cm}
+  \callout{\texttt{branch\_out = branch\_enable AND (branch\_taken XOR (state == 4))}}
+\end{frame}
+
 \begin{frame}[fragile]{Demonstração 5 — mapear contador, PC e payload hardware}
   \vspace{1.2cm}
   \begin{lstlisting}[style=terminal]
@@ -1037,6 +1118,21 @@ $ ./run.sh scripts/04_control_flow.py
   \end{lstlisting}
   \demohint
 \end{frame}
+\begin{frame}{O resultado da etapa 04 já especifica o exploit}
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=.55cm,every node/.style={align=center}]
+    \node[draw=acid,fill=rootPanel,minimum width=2.5cm] (word) {word de comando\\{\scriptsize count=2, offset=46100}};
+    \node[draw=signal,fill=rootPanel,minimum width=2.4cm,right=of word] (wait) {FSM state 3\\{\scriptsize 2 JALR $\rightarrow$ pc\_valid}};
+    \node[draw=amber,fill=rootPanel,minimum width=2.5cm,right=of wait] (armed) {FSM state 4\\{\scriptsize pc\_valid\_and\_equal}};
+    \node[draw=threat,fill=rootPanel,minimum width=2.6cm,right=of armed] (branch) {branch de senha\\{\scriptsize branch\_taken XOR 1}};
+    \draw[->,rootMuted,thick] (word)--(wait);
+    \draw[->,rootMuted,thick] (wait)--(armed);
+    \draw[->,rootMuted,thick] (armed)--(branch);
+  \end{tikzpicture}
+  \vspace{.65cm}
+  \callout{A etapa 05 só precisa localizar os PCs no ELF e codificar count/offset no mapeamento já persistido.}
+\end{frame}
+
 
 \section{ELF e payload}
 
@@ -1100,15 +1196,17 @@ ret
 \begin{frame}[fragile]{Código: localizar janelas, não offsets}
   \begin{lstlisting}[style=python]
 for window in windows(("jal", "addw", "sw", "ret")):
-    add_ops = window[1].operands
-    store_ops = window[2].operands
-    if store_ops[0] == add_ops[0] and store_ops[1] == "12(a0)":
+    add = window[1].operands.split(",")
+    store = window[2].operands.split(",")
+    if (add[0] == add[1] == store[0]
+            and store[1] == "12(a0)"):
         copy_sites.append(window)
 
 for window in windows(("mv", "add", "li", "bne", "ret")):
-    if (window[0].src == "a0" and
-        window[1].operands == ["a2", "a0", "a2"] and
-        window[3].left == window[0].dst):
+    move = window[0].operands.split(",")
+    branch = window[3].operands.split(",")
+    if (move[1] == "a0"
+            and branch[:2] == [move[0], "a2"]):
         compare_sites.append(window)
   \end{lstlisting}
   \callout{Cada lista precisa conter exatamente um elemento; ambiguidade interrompe a análise.}
@@ -1116,18 +1214,20 @@ for window in windows(("mv", "add", "li", "bne", "ret")):
 
 \begin{frame}[fragile]{Código: codificar a palavra a partir do JSON}
   \begin{lstlisting}[style=python]
+control = read_result("control_mapping.json")
 for target, source in count_mapping.items():
     assign(source, (jalr_count >> target) & 1,
            f"counter[{target}]")
 for target, source in pc_mapping.items():
     assign(source, (desired_pc >> target) & 1,
            f"pc[{target}]")
-assign(upper_source, sign, "pc sign extension")
+assign(upper_source, next(iter(upper_values)),
+       "pc sign extension")
 
-command_value = int.from_bytes(bytes([0x40] * byte_count), "little")
-for source, (value, reason) in assignments.items():
-    command_value &= ~(1 << source)
-    command_value |= value << source
+command_value = int.from_bytes(
+    bytes([0x40] * ((data_width + 7) // 8)), "little")
+for source, (value, _) in assignments.items():
+    command_value = (command_value & ~(1 << source)) | value << source
   \end{lstlisting}
   \begin{columns}[T,onlytextwidth]
     \column{.48\linewidth}\callout{Conflitos entre campos são detectados.}

@@ -1,41 +1,36 @@
-import builtins
+"""Recover the FSM and simplify transition labels without manual semantics."""
+
 import re
 import subprocess
 
 import sympy as sp
-from hal_plugins import solve_fsm
-from hal_py import GateTypeProperty
 
-from scripts.hal_common import (
+from scripts.netlist import (
     RESULTS,
-    added_gates,
+    bank_record,
+    boolean_function,
     combinational_cone,
-    data_input,
-    indexed_banks,
-    load_project,
+    data_net,
+    destination_gates,
+    fan_in_nets,
+    input_net,
+    load_design,
+    net_by_id,
+    output_net,
+    read_result,
+    resolve_bank,
+    resolve_banks,
+    solve_fsm_graph,
+    source_gates,
+    write_result,
 )
 
 
-def bank_cone(netlist, bank):
-    return builtins.set(
-        combinational_cone(netlist, [data_input(gate) for gate in bank])
-    )
+def bank_cone(design, bank):
+    return set(combinational_cone(design, [data_net(gate) for gate in bank]))
 
 
-def solve(netlist, state_register, transition_logic):
-    configuration = solve_fsm.Configuration(netlist)
-    configuration.with_state_register(state_register)
-    configuration.with_transition_logic(
-        sorted(transition_logic, key=lambda gate: gate.id)
-    )
-    configuration.with_brute_force(False)
-    graph = solve_fsm.solve_fsm(configuration)
-    if graph is None:
-        raise RuntimeError("solve_fsm falhou")
-    return graph
-
-
-def edges(graph):
+def graph_edges(graph):
     return {
         (source, destination)
         for source, successors in graph.transitions.items()
@@ -43,239 +38,167 @@ def edges(graph):
     }
 
 
-def references(condition):
+def referenced_nets(condition):
     return {
         int(identifier)
         for identifier in re.findall(r"\bnet_(\d+)\b", str(condition))
     }
 
 
-def sequential_support(netlist, output_net):
-    logic = builtins.set(combinational_cone(netlist, [output_net]))
-    result = builtins.set()
-    for gate in logic:
-        for net in gate.get_fan_in_nets():
-            for endpoint in net.get_sources():
-                if endpoint.gate.type.has_property(GateTypeProperty.sequential):
-                    result.add(endpoint.gate)
-    return result
-
-
-def carry_chain_outputs(transition_logic):
-    carry_gates = {
-        gate for gate in transition_logic if gate.type.name == "CARRY4"
-    }
-    children = {gate: [] for gate in carry_gates}
-    roots = []
-    for gate in carry_gates:
-        ci = gate.get_fan_in_net("CI")
-        parent = (
-            builtins.next(
-                (
-                    endpoint.gate
-                    for endpoint in ci.get_sources()
-                    if endpoint.gate in carry_gates
-                ),
-                None,
-            )
-            if ci is not None
-            else None
-        )
-        (roots if parent is None else children[parent]).append(gate)
-
-    outputs = []
-    for root in roots:
-        chain = [root]
-        while len(children[chain[-1]]) == 1:
-            chain.append(children[chain[-1]][0])
-        external = [
-            net
-            for net in chain[-1].get_fan_out_nets()
-            if any(
-                endpoint.gate in transition_logic
-                and endpoint.gate not in carry_gates
-                for endpoint in net.get_destinations()
-            )
-        ]
-        if external:
-            outputs.append(external[0])
-    return outputs
-
-
 def sanitize(name):
     return re.sub(r"[^A-Za-z0-9_]+", "_", name.split("/")[-1]).strip("_")
 
 
-clean = load_project("clean", restore_luts=False)
-netlist = load_project("trojan")
-new_sequential = [
-    gate
-    for gate in added_gates(clean, netlist)
-    if gate.type.has_property(GateTypeProperty.sequential)
+inventory = read_result("inventory.json")
+trigger = read_result("trigger_analysis.json")
+design = load_design("trojan")
+banks = resolve_banks(design, inventory["banks"])
+banks_by_name = dict(banks)
+records_by_name = {
+    record["name"]: record for record in inventory["banks"]
+}
+
+state_register = resolve_bank(design, trigger["fsm_bank"])
+sequence_register = resolve_bank(design, trigger["sequence_bank"])
+full_logic = bank_cone(design, state_register)
+raw_graph = solve_fsm_graph(design, state_register, full_logic)
+
+# Stage 02 already associated each comparator chain with its source bank.
+# Here we only classify the persisted records as sequence (two chains) or PC.
+sequence_name = trigger["sequence_bank"]["name"]
+sequence_chains = [
+    record
+    for record in trigger["chains"]
+    if record["support_bank"] == sequence_name
 ]
-banks = indexed_banks(new_sequential)
-_, state_register = builtins.max(
-    banks,
-    key=lambda item: builtins.sum(
-        gate.type.name == "CARRY4"
-        for gate in bank_cone(netlist, item[1])
-    ),
-)
-
-full_logic = bank_cone(netlist, state_register)
-raw_graph = solve(netlist, state_register, full_logic)
-
-# Classify comparator chains by the added register banks in their fan-in.
-# A bank feeding two disjoint comparators is the sequence register; the bank
-# feeding the remaining comparator is the PC-like register.
-chain_records = []
-for net in carry_chain_outputs(full_logic):
-    support = sequential_support(netlist, net)
-    matches = []
-    for bank_name, bank in banks:
-        if bank == state_register:
-            continue
-        bits = [bit for bit, gate in enumerate(bank) if gate in support]
-        if bits:
-            matches.append((len(bits), bank_name, bank, bits))
-    if not matches:
-        raise RuntimeError(f"cadeia CARRY4 sem banco reconhecido: {net.name}")
-    _, bank_name, bank, bits = builtins.max(matches, key=lambda item: item[0])
-    chain_records.append((net, bank_name, bank, bits))
-
-chains_by_bank = {}
-for record in chain_records:
-    chains_by_bank.setdefault(record[1], []).append(record)
-sequence_name, sequence_records = builtins.max(
-    chains_by_bank.items(), key=lambda item: len(item[1])
-)
-single_groups = [
-    records for name, records in chains_by_bank.items() if name != sequence_name
+pc_chains = [
+    record
+    for record in trigger["chains"]
+    if record["support_bank"] != sequence_name
 ]
-if len(sequence_records) != 2 or len(single_groups) != 1 or len(single_groups[0]) != 1:
-    raise RuntimeError("estrutura de comparadores não é 2+1")
-sequence_register = sequence_records[0][2]
-pc_record = single_groups[0][0]
-pc_register = pc_record[2]
+if len(sequence_chains) != 2 or len(pc_chains) != 1:
+    raise RuntimeError("estrutura de comparadores persistida não é 2+1")
+pc_chain = pc_chains[0]
+pc_name = pc_chain["support_bank"]
+pc_register = banks_by_name[pc_name]
 
 aliases = {}
 cut_nets = []
-for part, (net, _, _, bits) in enumerate(
-    sorted(sequence_records, key=lambda record: builtins.min(record[3]))
+for part, record in enumerate(
+    sorted(sequence_chains, key=lambda item: min(item["support_bits"]))
 ):
+    net = net_by_id(design, record["output_net_id"])
     aliases[net.id] = f"trigger_part_{part}_equal"
     cut_nets.append(net)
 
-pc_net = pc_record[0]
+pc_net = net_by_id(design, pc_chain["output_net_id"])
 aliases[pc_net.id] = "pc_equal"
 cut_nets.append(pc_net)
 and_gates = [
-    endpoint.gate
-    for endpoint in pc_net.get_destinations()
-    if endpoint.gate in full_logic
-    and endpoint.gate.type.name == "LUT2"
-    and str(endpoint.gate.get_boolean_function("O")) == "(I0 & I1)"
+    gate
+    for gate in destination_gates(pc_net)
+    if gate in full_logic
+    and gate.type.name == "LUT2"
+    and str(boolean_function(gate)) == "(I0 & I1)"
 ]
 if len(and_gates) != 1:
     raise RuntimeError("não encontrei o AND pc_equal/pc_valid")
 other_inputs = [
-    input_net for input_net in and_gates[0].get_fan_in_nets() if input_net != pc_net
+    net for net in fan_in_nets(and_gates[0]) if net != pc_net
 ]
 if len(other_inputs) != 1:
     raise RuntimeError("AND de PC não possui duas entradas")
 aliases[other_inputs[0].id] = "pc_valid"
 
-removed_logic = builtins.set()
-for net in cut_nets:
-    removed_logic.update(combinational_cone(netlist, [net]))
+removed_logic = {
+    gate
+    for net in cut_nets
+    for gate in combinational_cone(design, [net])
+}
 abstract_logic = full_logic - removed_logic
-graph = solve(netlist, state_register, abstract_logic)
-if edges(graph) != edges(raw_graph):
+graph = solve_fsm_graph(design, state_register, abstract_logic)
+if graph_edges(graph) != graph_edges(raw_graph):
     raise RuntimeError("os cortes estruturais alteraram a topologia da FSM")
 
-# Detect the counter bank from the register outputs referenced by the reduced
-# transition conditions. No width or identifier is preconfigured.
-all_conditions = {
+conditions = {
     (source, destination): condition
     for source, successors in graph.transitions.items()
     for destination, condition in successors.items()
 }
-referenced_ids = builtins.set().union(
-    *(references(condition) for condition in all_conditions.values())
+referenced_ids = set().union(
+    *(referenced_nets(condition) for condition in conditions.values())
 )
+
+# The only remaining bank fully referenced by the reduced FSM is the counter.
 counter_candidates = []
-for bank_name, bank in banks:
+for name, bank in banks:
     if bank in (state_register, sequence_register, pc_register):
         continue
-    q_ids = {gate.get_fan_out_net("Q").id for gate in bank}
-    counter_candidates.append((len(q_ids & referenced_ids), bank_name, bank))
-score, _, count_register = builtins.max(
+    output_ids = {output_net(gate, "Q").id for gate in bank}
+    counter_candidates.append((len(output_ids & referenced_ids), name, bank))
+score, counter_name, counter_register = max(
     counter_candidates, key=lambda item: item[0]
 )
-if score < 2 or score != len(count_register):
+if score < 2 or score != len(counter_register):
     raise RuntimeError("banco contador não pôde ser inferido")
-for bit, gate in enumerate(count_register):
-    aliases[gate.get_fan_out_net("Q").id] = f"counter_bit_{bit}"
+for bit, gate in enumerate(counter_register):
+    aliases[output_net(gate, "Q").id] = f"counter_bit_{bit}"
 
 single_variable_resets = [
-    builtins.next(iter(ids))
-    for (source, destination), condition in all_conditions.items()
+    next(iter(ids))
+    for (_, destination), condition in conditions.items()
     if destination == 0
-    and len(ids := references(condition)) == 1
+    and len(ids := referenced_nets(condition)) == 1
 ]
-if len(builtins.set(single_variable_resets)) != 1:
+if len(set(single_variable_resets)) != 1:
     raise RuntimeError("não foi possível inferir o reset")
 reset_id = single_variable_resets[0]
 aliases[reset_id] = "reset"
 
-count_ids = {
-    gate.get_fan_out_net("Q").id for gate in count_register
-}
+counter_ids = {output_net(gate, "Q").id for gate in counter_register}
 counter_states = [
     source
     for source, successors in graph.transitions.items()
-    if any(references(condition) & count_ids for condition in successors.values())
+    if any(
+        referenced_nets(condition) & counter_ids
+        for condition in successors.values()
+    )
 ]
 if len(counter_states) != 1:
     raise RuntimeError("não foi possível inferir o estado do contador")
 counter_state = counter_states[0]
-counter_refs = builtins.set().union(
+counter_references = set().union(
     *(
-        references(condition)
+        referenced_nets(condition)
         for condition in graph.transitions[counter_state].values()
     )
 )
-known_counter_refs = (
-    count_ids
-    | builtins.set(aliases)
-    | {reset_id}
-)
-event_candidates = counter_refs - known_counter_refs
+event_candidates = counter_references - counter_ids - set(aliases) - {reset_id}
 if len(event_candidates) != 1:
     raise RuntimeError(f"entrada do contador ambígua: {event_candidates}")
-event_id = builtins.next(iter(event_candidates))
-aliases[event_id] = "counter_event"
+aliases[next(iter(event_candidates))] = "counter_event"
 
 for source, successors in graph.transitions.items():
     if source == counter_state:
         continue
-    source_refs = builtins.set().union(
-        *(references(condition) for condition in successors.values())
+    source_references = set().union(
+        *(referenced_nets(condition) for condition in successors.values())
     )
-    unknown = source_refs - builtins.set(aliases)
-    if len(unknown) == 1 and builtins.set(successors) == {0, source}:
-        aliases[builtins.next(iter(unknown))] = "branch_event"
+    unknown = source_references - set(aliases)
+    if len(unknown) == 1 and set(successors) == {0, source}:
+        aliases[next(iter(unknown))] = "branch_event"
+
 for gate in abstract_logic:
-    for net in gate.get_fan_in_nets():
-        if not any(endpoint.gate in abstract_logic for endpoint in net.get_sources()):
+    for net in fan_in_nets(gate):
+        if not any(source in abstract_logic for source in source_gates(net)):
             aliases.setdefault(net.id, sanitize(net.name))
 
 symbols = {
     f"net_{identifier}": sp.Symbol(alias)
     for identifier, alias in aliases.items()
 }
-count_symbols = [
-    sp.Symbol(f"counter_bit_{bit}") for bit in range(len(count_register))
+counter_bits = [
+    sp.Symbol(f"counter_bit_{bit}") for bit in range(len(counter_register))
 ]
 counter_event = sp.Symbol("counter_event")
 counter_zero_event = sp.Symbol("counter_event_and_zero")
@@ -283,47 +206,51 @@ pc_equal = sp.Symbol("pc_equal")
 pc_valid = sp.Symbol("pc_valid")
 pc_hit = sp.Symbol("pc_valid_and_equal")
 
+# Each macro names one product. The OR case below is not a second ad-hoc
+# substitution: it is exactly the De Morgan complement of the same product.
+NAMED_PRODUCTS = (
+    (
+        counter_zero_event,
+        (counter_event, *[sp.Not(bit) for bit in counter_bits]),
+    ),
+    (pc_hit, (pc_equal, pc_valid)),
+)
 
-def introduce_macros(expression):
+
+def name_products_and_de_morgan_complements(expression):
     if not isinstance(expression, (sp.And, sp.Or)):
         return expression
-    arguments = builtins.set(
-        introduce_macros(argument) for argument in expression.args
-    )
-    if isinstance(expression, sp.And):
-        patterns = [
-            (
-                {counter_event, *[~symbol for symbol in count_symbols]},
-                counter_zero_event,
-            ),
-            ({pc_equal, pc_valid}, pc_hit),
-        ]
-    else:
-        patterns = [
-            (
-                {~counter_event, *count_symbols},
-                ~counter_zero_event,
-            ),
-            ({~pc_equal, ~pc_valid}, ~pc_hit),
-        ]
-    for factors, replacement in patterns:
-        factors = builtins.set(factors)
-        if factors <= arguments:
-            arguments = (arguments - factors) | {replacement}
+    arguments = {
+        name_products_and_de_morgan_complements(argument)
+        for argument in expression.args
+    }
+    for macro, product_factors in NAMED_PRODUCTS:
+        if isinstance(expression, sp.And):
+            required = set(product_factors)
+            replacement = macro
+        else:
+            # ¬(a ∧ b) = ¬a ∨ ¬b: same macro, complemented.
+            required = {sp.Not(factor) for factor in product_factors}
+            replacement = sp.Not(macro)
+        if required <= arguments:
+            arguments = (arguments - required) | {replacement}
     return expression.func(*arguments)
 
 
-labels = {}
-for edge, condition in all_conditions.items():
+def simplify_condition(condition):
     expression = sp.sympify(
         str(condition).replace("!", "~"),
         locals=symbols,
         evaluate=False,
     )
-    labels[edge] = sp.simplify_logic(
-        introduce_macros(expression),
-        force=True,
-    )
+    named = name_products_and_de_morgan_complements(expression)
+    return sp.simplify_logic(named, force=True)
+
+
+labels = {
+    edge: simplify_condition(condition)
+    for edge, condition in conditions.items()
+}
 
 RESULTS.mkdir(exist_ok=True)
 raw_graph.generate_dot_graph(str(RESULTS / "fsm.dot"), 4096, 10)
@@ -360,7 +287,7 @@ subprocess.run(
 summary = [
     "Cortes estruturais inferidos:",
     *[
-        f"  net {identifier} ({netlist.get_net_by_id(identifier).name}) -> {alias}"
+        f"  net {identifier} ({net_by_id(design, identifier).name}) -> {alias}"
         for identifier, alias in sorted(aliases.items())
         if alias
         in {
@@ -376,14 +303,37 @@ summary = [
     "",
     "Transições simplificadas automaticamente:",
 ]
+transitions = []
 for (source, destination), expression in sorted(labels.items()):
-    line = f"  {source} -> {destination}: {sp.sstr(expression)}"
-    summary.append(line)
-    print(line)
+    condition = sp.sstr(expression)
+    summary.append(f"  {source} -> {destination}: {condition}")
+    transitions.append(
+        {"source": source, "destination": destination, "condition": condition}
+    )
+    print(f"  {source} -> {destination}: {condition}")
 (RESULTS / "fsm.txt").write_text("\n".join(summary) + "\n")
 
+write_result(
+    "fsm_analysis.json",
+    {
+        "banks": {
+            "state": trigger["fsm_bank"],
+            "sequence": trigger["sequence_bank"],
+            "pc": records_by_name[pc_name],
+            "counter": bank_record(counter_name, counter_register),
+        },
+        "reachable_states": sorted(graph.transitions),
+        "transitions": transitions,
+        "cut_net_ids": [net.id for net in cut_nets],
+        "full_logic_gate_ids": [gate.id for gate in full_logic],
+        "abstract_logic_gate_ids": [gate.id for gate in abstract_logic],
+    },
+)
 print(
     f"FSM: {len(graph.transitions)} estados, {len(labels)} arestas; "
     f"cone {len(full_logic)} -> {len(abstract_logic)} gates após cortes"
 )
-print("Artefatos: results/fsm.txt, fsm.dot (raw) e fsm_class.{dot,svg}")
+print(
+    "Artefatos: results/fsm_analysis.json, fsm.txt, "
+    "fsm.dot (raw) e fsm_class.{dot,svg}"
+)
