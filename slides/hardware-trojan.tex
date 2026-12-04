@@ -828,13 +828,13 @@ $ ./run.sh scripts/03_fsm.py
     \node[draw=signal,fill=rootPanel,minimum width=2.3cm] (bus) {word[63:0]};
     \node[draw=acid,fill=rootPanel,minimum width=2.1cm,right=of bus,yshift=.8cm] (count) {banco 5b};
     \node[draw=acid,fill=rootPanel,minimum width=2.1cm,right=of bus,yshift=-.8cm] (pc) {banco 64b};
-    \node[draw=threat,fill=rootPanel,minimum width=2.4cm,right=2.0cm of bus] (orig) {lógica original};
+    \node[draw=threat,fill=rootPanel,minimum width=2.4cm,right=2.0cm of pc,yshift=.8cm] (orig) {lógica original};
     \draw[->,rootMuted,thick] (bus)--(count);
     \draw[->,rootMuted,thick] (bus)--(pc);
     \draw[->,rootMuted,thick] (pc)--(orig);
     \uncover<2->{\draw[->,acid,very thick] (bus)--(count);\node[text=acid,font=\scriptsize,above=.12cm of count]{5 índices};}
     \uncover<3->{\draw[->,signal,very thick] (bus)--(pc);\node[text=signal,font=\scriptsize,below=.12cm of pc]{35 índices + extensão};}
-    \uncover<4->{\draw[->,threat,very thick] (pc)--(orig);\node[text=threat,font=\scriptsize,above=.12cm of orig]{fanout de integração};}
+    \uncover<4->{\draw[->,threat,very thick] (pc)--(orig);\node[text=threat,font=\scriptsize,align=center,above=.12cm of orig]{fanout\\de integração};}
   \end{tikzpicture}
   \vspace{.55cm}
   \callout{O mesmo barramento indexado alimenta dois bancos: o suporte maior identifica PC; o menor, contador.}
