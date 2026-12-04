@@ -558,7 +558,7 @@ $ ./run.sh scripts/02_trigger.py
     \draw[->,rootMuted] (ce)--(ff);
     \uncover<2->{\node[draw=acid,fit=(d)(ce)(ff)(const),inner sep=8pt]{};}
     \uncover<3->{\draw[->,signal,very thick] (ff)--(verilog);\node[text=signal,font=\scriptsize,below=.18cm of verilog]{ports: clk/reset/Q};}
-    \uncover<4->{\node[draw=threat,fill=rootPanel,right=.55cm of verilog]{Verilator};\draw[->,threat,very thick](verilog)--+(2.1,0);}
+    \uncover<4->{\node[draw=threat,fill=rootPanel,right=.55cm of verilog] (verilator) {Verilator};\draw[->,threat,very thick](verilog)--(verilator);}
   \end{tikzpicture}
   \vspace{.5cm}
   \callout{O slice contém 128 FFs e 18 gates combinacionais: a recorrência continua sendo a da netlist.}
