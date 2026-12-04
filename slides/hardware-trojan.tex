@@ -1008,10 +1008,11 @@ if graph_edges(graph) != graph_edges(raw_graph):
 
 \begin{frame}{Na FSM, bloqueamos destinos — não vetores de entrada}
   \defn{funções de próximo estado}{$D_i(s,x)$ é a função booleana do cone que alimenta o pino D do flip-flop de estado $i$.}
-  \vspace{.35cm}
+  \vspace{-.1cm}
   \[
     T(s,x,s')=\bigwedge_i \bigl(s'_i \leftrightarrow D_i(s,x)\bigr)
   \]
+  \vspace{-.15cm}
   \centering
   \begin{tikzpicture}[>=Stealth,node distance=.42cm,every node/.style={align=center}]
     \node[draw=acid,fill=rootPanel,minimum width=2.0cm] (fix) {fixar $s=n$};
@@ -1019,8 +1020,8 @@ if graph_edges(graph) != graph_edges(raw_graph):
     \node[draw=amber,fill=rootPanel,minimum width=2.4cm,right=of sat] (block) {adicionar\\$s'\neq d$};
     \node[draw=threat,fill=rootPanel,minimum width=1.8cm,right=of block] (end) {UNSAT};
     \draw[->,rootMuted,thick] (fix)--(sat)--(block);
-    \draw[->,rootMuted,thick] (block) to[bend left=30]
-      node[midway,below=-1pt,fill=rootBlack,inner sep=1pt,font=\scriptsize]{outro destino} (sat);
+    \draw[->,rootMuted,thick] (block) to[bend left=45]
+      node[midway,below=3pt,font=\scriptsize]{outro destino} (sat);
     \draw[->,rootMuted,thick] (block)--(end);
     \uncover<2->{\draw[signal,very thick] (sat.south west) rectangle (sat.north east);}
     \uncover<3->{\draw[amber,very thick] (block.south west) rectangle (block.north east);}
